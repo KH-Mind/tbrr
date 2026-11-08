@@ -88,4 +88,86 @@ public class CombatConditionModifiers {
     public void setInitiativeScaling(ScalingData initiativeScaling) {
         this.initiativeScaling = initiativeScaling;
     }
+
+    private double accuracyIntensityScale; // 強度1あたりの命中補正倍率
+    private double avoidanceIntensityScale; // 強度1あたりの回避補正倍率
+    private boolean damageDealtPercentUp; // 与ダメージを intensity % 増加させるか（増強用）
+    private int damageTakenCutPercent; // 被ダメージ割合カット有効化フラグ兼基準値（鉄壁用）
+    private java.util.Map<String, Integer> statBonuses; // 基礎ステータス一時補正符号マップ（+1/-1等 × intensity）
+    private boolean wakeOnDamage; // 直接攻撃の実ダメージ（SPまたはHPダメージ1以上）で解除されるか（睡眠用）
+    private java.util.List<String> disabledTags; // 発動を禁止するアビリティタグ（沈黙用）
+    private int hpRegen; // ターン終了時のHP再生有効化フラグ兼基準値
+    private int spRegen; // ターン終了時のSP再生有効化フラグ兼基準値
+
+    public double getAccuracyIntensityScale() {
+        return accuracyIntensityScale;
+    }
+
+    public void setAccuracyIntensityScale(double accuracyIntensityScale) {
+        this.accuracyIntensityScale = accuracyIntensityScale;
+    }
+
+    public double getAvoidanceIntensityScale() {
+        return avoidanceIntensityScale;
+    }
+
+    public void setAvoidanceIntensityScale(double avoidanceIntensityScale) {
+        this.avoidanceIntensityScale = avoidanceIntensityScale;
+    }
+
+    public boolean isDamageDealtPercentUp() {
+        return damageDealtPercentUp;
+    }
+
+    public void setDamageDealtPercentUp(boolean damageDealtPercentUp) {
+        this.damageDealtPercentUp = damageDealtPercentUp;
+    }
+
+    public int getDamageTakenCutPercent() {
+        return damageTakenCutPercent;
+    }
+
+    public void setDamageTakenCutPercent(int damageTakenCutPercent) {
+        this.damageTakenCutPercent = damageTakenCutPercent;
+    }
+
+    public java.util.Map<String, Integer> getStatBonuses() {
+        return statBonuses;
+    }
+
+    public void setStatBonuses(java.util.Map<String, Integer> statBonuses) {
+        this.statBonuses = statBonuses;
+    }
+
+    public boolean isWakeOnDamage() {
+        return wakeOnDamage;
+    }
+
+    public void setWakeOnDamage(boolean wakeOnDamage) {
+        this.wakeOnDamage = wakeOnDamage;
+    }
+
+    public java.util.List<String> getDisabledTags() {
+        return disabledTags;
+    }
+
+    public void setDisabledTags(java.util.List<String> disabledTags) {
+        this.disabledTags = disabledTags;
+    }
+
+    public int getHpRegen() {
+        return hpRegen;
+    }
+
+    public void setHpRegen(int hpRegen) {
+        this.hpRegen = hpRegen;
+    }
+
+    public int getSpRegen() {
+        return spRegen;
+    }
+
+    public void setSpRegen(int spRegen) {
+        this.spRegen = spRegen;
+    }
 }

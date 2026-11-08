@@ -8,6 +8,7 @@ public class CombatConditionData {
     private int duration; // ターン数（-1で永続）
     private String stackRule; // "ACCUMULATE", "MAX_ONLY", "REFRESH", "EXTEND" (省略時はREFRESH)
     private boolean spBlockable; // trueの場合、対象にSPが残っている間（SPで受け止め切った一撃）は付与されない（ハードCC用）
+    private int defaultIntensity; // アビリティ側でintensityが省略（0）された時に適用される初期強度
     private CombatConditionModifiers modifiers;
 
     public String getId() { return id; }
@@ -30,6 +31,9 @@ public class CombatConditionData {
 
     public boolean isSpBlockable() { return spBlockable; }
     public void setSpBlockable(boolean spBlockable) { this.spBlockable = spBlockable; }
+
+    public int getDefaultIntensity() { return defaultIntensity; }
+    public void setDefaultIntensity(int defaultIntensity) { this.defaultIntensity = defaultIntensity; }
 
     public CombatConditionModifiers getModifiers() { return modifiers; }
     public void setModifiers(CombatConditionModifiers modifiers) { this.modifiers = modifiers; }

@@ -148,8 +148,8 @@ public class BattleManager {
         state.setCurrentEnemy(enemy);
         if (enemy.getInitialCombatConditions() != null) {
             for (var cond : enemy.getInitialCombatConditions()) {
-                state.getEnemyConditions()
-                        .add(new BattleState.ActiveCombatCondition(cond.getConditionId(), cond.getDuration()));
+                applyCondition(state.getEnemyConditions(), cond.getConditionId(),
+                        cond.getIntensity(), cond.getDuration());
             }
         }
 
@@ -212,8 +212,12 @@ public class BattleManager {
 
                 BattleCommand cmd = jfxUi.getBattleCommand();
                 if (cmd != null) {
-                    // ターン開始時点で今回選んだスタンスをStateに記憶させておく
-                    state.setCurrentPlayerStance(cmd.getStance() != null ? cmd.getStance() : "なし");
+                    // ターン開始時点で今回選んだスタンスをStateに記憶させておく（行動不可状態なら「なし」にリセット）
+                    if (getPreventActionConditionName(state.getPlayerConditions()) != null) {
+                        state.setCurrentPlayerStance("なし");
+                    } else {
+                        state.setCurrentPlayerStance(cmd.getStance() != null ? cmd.getStance() : "なし");
+                    }
 
                     // プレイヤーの行動順ボーナスを計算
                     int playerInitBonus = 0;
@@ -232,8 +236,8 @@ public class BattleManager {
                     enemyInitBonus += calcConditionInitiativeBonusForEnemy(state.getEnemyConditions(), enemy);
 
                     // --- イニシアチブ判定（機敏 + 1d6 + ボーナス） ---
-                    int playerFinesse = (player.getCombatStats() != null) ? player.getCombatStats().finesse() : 0;
-                    int enemyFinesse = enemy.getFinesse();
+                    int playerFinesse = getCombatStat(player, "finesse");
+                    int enemyFinesse = getEnemyCombatStat(enemy, "finesse");
                     int playerInitiative = playerFinesse + DiceRoller.roll("1d6") + playerInitBonus;
                     int enemyInitiative = enemyFinesse + DiceRoller.roll("1d6") + enemyInitBonus;
 
@@ -393,6 +397,16 @@ public class BattleManager {
     private boolean processPlayerTurn(BattleCommand cmd, EnemyData enemy) {
         // [0] ターン開始時に自身の防御状態を解除
         state.setPlayerDefending(false);
+
+        // --- preventAction チェック（プレイヤー）---
+        String preventActionCondName = getPreventActionConditionName(state.getPlayerConditions());
+        if (preventActionCondName != null) {
+            state.setCurrentPlayerStance("なし");
+            String pName = player.getName() != null ? player.getName() : "プレイヤー";
+            ui.print("　［" + preventActionCondName + "］" + pName + "は行動できない！");
+            return false;
+        }
+
         // [0.5] 今回のターンのスタンス(構え)を保持（相手ターンの割り込み等で使用）
         state.setCurrentPlayerStance(cmd.getStance() != null ? cmd.getStance() : "なし");
 
@@ -452,6 +466,15 @@ public class BattleManager {
             moveAmount = 2; // 全力移動なら2マス動く
         }
 
+        // --- preventMovement チェック（プレイヤー）---
+        if (!"停止".equals(move)) {
+            String preventMoveCondName = getPreventMovementConditionName(state.getPlayerConditions());
+            if (preventMoveCondName != null) {
+                ui.print("　［" + preventMoveCondName + "］足が動かず、移動できない！");
+                move = "停止";
+            }
+        }
+
         // --- movement_hindrance チェック（プレイヤー）---
         int movHindrance = getMaxConditionIntensity(state.getPlayerConditions(), "movement_hindrance");
         if (movHindrance > 0 && !"停止".equals(move)) {
@@ -466,9 +489,10 @@ public class BattleManager {
             ui.print("　プレイヤーは前進した。（現在距離: " + state.getDistance() + "）");
         } else if ("後退".equals(move)) {
             if (state.getDistance() == 0) {
-                boolean enemyHasVigilance = getActiveEnemyTraits().stream()
-                        .anyMatch(t -> t != null && "SYSTEMIC".equals(t.getType())
-                                && "VIGILANCE".equals(t.getSystemicEffect()));
+                boolean enemyHasVigilance = getPreventActionConditionName(state.getEnemyConditions()) == null
+                        && getActiveEnemyTraits().stream()
+                                .anyMatch(t -> t != null && "SYSTEMIC".equals(t.getType())
+                                        && "VIGILANCE".equals(t.getSystemicEffect()));
                 if (enemyHasVigilance) {
                     ui.print("　［機会攻撃］" + enemy.getName() + "は離脱の隙を見逃さなかった！");
                     executeEnemyOpportunityAttack(player);
@@ -484,16 +508,26 @@ public class BattleManager {
         // [3] アクション（腕）の解決：確定した距離に基づく判定
         String action = cmd.getAction();
         if ("逃げる".equals(action)) {
-            // 逃走条件: 距離4 かつ 敵が逃走可能フラグを持つ
-            if (state.getDistance() >= 4 && enemy.isCanFlee()) {
-                ui.print("　戦闘から逃走した！");
-                return true;
-            } else if (!enemy.isCanFlee()) {
+            // 逃走条件: 敵が逃走可能フラグを持ち、移動不可でなく、距離4に達し、移動阻害に引っかからないこと
+            if (!enemy.isCanFlee()) {
                 ui.print("　この敵からは逃走できない！");
-            } else {
-                ui.print("　逃走するには距離が足りない！（距離4まで離れる必要がある）");
+                return false;
             }
-            return false;
+            String preventMoveCondName = getPreventMovementConditionName(state.getPlayerConditions());
+            if (preventMoveCondName != null) {
+                ui.print("　［" + preventMoveCondName + "］足が動かず、逃走できない！");
+                return false;
+            }
+            if (state.getDistance() < 4) {
+                ui.print("　逃走するには距離が足りない！（距離4まで離れる必要がある）");
+                return false;
+            }
+            if (movHindrance > 0 && random.nextInt(100) + 1 <= movHindrance) {
+                ui.print("　［移動阻害］足を取られ、逃走できなかった！");
+                return false;
+            }
+            ui.print("　戦闘から逃走した！");
+            return true;
         }
 
         if ("防御".equals(action)) {
@@ -517,6 +551,14 @@ public class BattleManager {
                 }
             }
 
+            // --- disabledTags（沈黙等）チェック（プレイヤー：AP消費直前）---
+            String disabledCondName = getDisabledTagConditionName(state.getPlayerConditions(), ability.getTags());
+            if (disabledCondName != null) {
+                String playerName = player.getName() != null ? player.getName() : "プレイヤー";
+                ui.print("　［" + disabledCondName + "］" + playerName + "は［" + ability.getName() + "］を発動できなかった！");
+                return false;
+            }
+
             // --- AP不足チェックと転倒処理 ---
             int originalApCost = ability.getApCost();
             int actualApCost = originalApCost;
@@ -529,18 +571,8 @@ public class BattleManager {
                     ui.print("　" + playerName + " は満身創痍で［" + ability.getName() + "］を繰り出す気力がない……");
                     ui.print("　" + playerName + " は無様に転んでしまった！");
 
-                    // 転倒 (prone) を1ターン付与
-                    boolean foundProne = false;
-                    for (var c : state.getPlayerConditions()) {
-                        if (c.getConditionId().equals("prone")) {
-                            c.setDuration(1);
-                            foundProne = true;
-                            break;
-                        }
-                    }
-                    if (!foundProne) {
-                        state.getPlayerConditions().add(new BattleState.ActiveCombatCondition("prone", 1));
-                    }
+                    // 転倒 (prone) を1ターン付与（defaultIntensity自動補完・REFRESH適用）
+                    applyCondition(state.getPlayerConditions(), "prone", 0, 1);
                     ui.print("　→ " + playerName + "は［転倒］状態になった！");
 
                     return false; // 以降の攻撃処理をすべて不発にする
@@ -633,7 +665,7 @@ public class BattleManager {
             String defStatName = ability.getCheck().getDefenderStat();
             if (defStatName == null || defStatName.isEmpty())
                 defStatName = "finesse";
-            int defStatVal = enemy.getStatByName(defStatName);
+            int defStatVal = getEnemyCombatStat(enemy, defStatName);
 
             Integer overrideChance = ability.getCheck().getBaseChance();
             HitResult result = checkHit(atkStatVal, defStatVal, overrideChance, state.isEnemyDefending(),
@@ -641,48 +673,6 @@ public class BattleManager {
                     getActiveEnemyTraits());
 
             if (result.isHit) {
-                // ダイス計算: 未指定・WEAPONなら武器ダイスを使用
-                String dice = ability.getCheck().getDamageDice();
-                boolean usesWeaponDice = (dice == null || dice.isEmpty() || "WEAPON".equalsIgnoreCase(dice));
-                if (usesWeaponDice) {
-                    dice = "1d4"; // 素手/武器フォールバック
-                    if (weapon != null && weapon.getDamageDice() != null && !weapon.getDamageDice().isEmpty()) {
-                        dice = weapon.getDamageDice();
-                    }
-                }
-                int diceRoll = DiceRoller.roll(dice);
-
-                // --- マスタリーの計算 ---
-                // アビリティのタグと、装備している武器のタグを合算（マージ）して判定に渡す
-                java.util.List<String> tagsForMastery = new java.util.ArrayList<>();
-                if (ability.getTags() != null) {
-                    tagsForMastery.addAll(ability.getTags());
-                }
-
-                if (Boolean.TRUE.equals(ability.getInheritWeapon()) && weapon != null && weapon.getTags() != null) {
-                    tagsForMastery.addAll(weapon.getTags());
-                }
-
-                int masteryLevel = calculateMasteryLevel(tagsForMastery);
-                int masteryDiceSum = calculateMasteryDice(masteryLevel);
-                int masteryFixedBonus = calculateMasteryFixedBonus(masteryLevel);
-
-                // ステータス加算計算（アビリティscalings＞武器指定＞might×0.5。自動持ち替え後のweaponを参照）
-                int scalingStatVal = calcWeaponScaling(ability, weapon);
-                int baseDamage = diceRoll + masteryDiceSum + masteryFixedBonus + scalingStatVal;
-
-                // クリティカル処理（BONUS判定 または ダイス1〜5）
-                boolean isCritical = "BONUS".equals(rangeResult) || result.isCritical;
-                double critMult = isCritical ? resolveCritMultiplier(player) : 1.0;
-
-                // CombatCondition によるダメージ倍率の適用
-                double conditionMult = calcConditionDamageMultiplier(state.getPlayerConditions());
-                int totalDamage = (int) (baseDamage * critMult * conditionMult);
-
-                if (state.isEnemyDefending()) {
-                    totalDamage /= 2; // 防御中はダメージ半減
-                }
-
                 // 攻撃属性タグ（アビリティのタグ + 武器継承なら武器のタグ）
                 java.util.List<String> attackTags = new java.util.ArrayList<>();
                 if (ability.getTags() != null)
@@ -691,12 +681,57 @@ public class BattleManager {
                     attackTags.addAll(weapon.getTags());
                 }
 
-                String diceMsg = "(基礎ダイス:" + diceRoll + (masteryLevel > 0 ? " + 習熟追加" + masteryLevel + "d4" : "")
-                        + " + 習熟固定:" + masteryFixedBonus + " + ステ修正:" + scalingStatVal + ")";
+                String rawDice = ability.getCheck().getDamageDice();
+                boolean isNoDamageAbility = "0".equals(rawDice) || "NONE".equalsIgnoreCase(rawDice);
+                DamageResult dmgResult = null;
 
-                // ダメージ適用パイプライン（固定軽減 → 耐性Trait → SP/HP適用 → ログ出力）
-                DamageResult dmgResult = applyAttackDamageToEnemy(
-                        enemy, totalDamage, attackTags, isCritical, critMult, "", diceMsg);
+                if (isNoDamageAbility) {
+                    // ダメージなしのデバフ専用技：ダメージ計算・ダメージログ出力をスキップし、耐性（無効・吸収）のみ判定
+                    DamageModifierResult modResult = resolveAttackDamageModifier(
+                            getActiveEnemyTraits(), attackTags, 0);
+                    if (modResult.isAbsorb || modResult.isImmune) {
+                        String modifierMsg = modResult.modifierName != null ? "（" + modResult.modifierName + "）" : "";
+                        ui.print("　→ " + enemy.getName() + "には効果がなかった！" + modifierMsg);
+                    } else {
+                        dmgResult = new DamageResult(0, 0);
+                    }
+                } else {
+                    // ダイス計算: 未指定・WEAPONなら武器ダイスを使用
+                    String dice = rawDice;
+                    boolean usesWeaponDice = (dice == null || dice.isEmpty() || "WEAPON".equalsIgnoreCase(dice));
+                    if (usesWeaponDice) {
+                        dice = "1d4"; // 素手/武器フォールバック
+                        if (weapon != null && weapon.getDamageDice() != null && !weapon.getDamageDice().isEmpty()) {
+                            dice = weapon.getDamageDice();
+                        }
+                    }
+                    int diceRoll = DiceRoller.roll(dice);
+
+                    // --- マスタリーの計算 ---
+                    // アビリティのタグと、装備している武器のタグを合算（マージ）して判定に渡す
+                    int masteryLevel = calculateMasteryLevel(attackTags);
+                    int masteryDiceSum = calculateMasteryDice(masteryLevel);
+                    int masteryFixedBonus = calculateMasteryFixedBonus(masteryLevel);
+
+                    // ステータス加算計算（アビリティscalings＞武器指定＞might×0.5。自動持ち替え後のweaponを参照）
+                    int scalingStatVal = calcWeaponScaling(ability, weapon);
+                    int baseDamage = diceRoll + masteryDiceSum + masteryFixedBonus + scalingStatVal;
+
+                    // クリティカル処理（BONUS判定 または ダイス1〜5）
+                    boolean isCritical = "BONUS".equals(rangeResult) || result.isCritical;
+                    double critMult = isCritical ? resolveCritMultiplier(player) : 1.0;
+
+                    // CombatCondition によるダメージ倍率の適用
+                    double conditionMult = calcConditionDamageMultiplier(state.getPlayerConditions());
+                    int totalDamage = (int) (baseDamage * critMult * conditionMult);
+
+                    String diceMsg = "(基礎ダイス:" + diceRoll + (masteryLevel > 0 ? " + 習熟追加" + masteryLevel + "d4" : "")
+                            + " + 習熟固定:" + masteryFixedBonus + " + ステ修正:" + scalingStatVal + ")";
+
+                    // ダメージ適用パイプライン（固定軽減 → 防御半減 → 割合カット → 耐性Trait → SP/HP適用 → ログ出力 → 被弾覚醒）
+                    dmgResult = applyAttackDamageToEnemy(
+                            enemy, totalDamage, attackTags, isCritical, critMult, "", diceMsg);
+                }
 
                 // 状態異常付与パイプライン
                 applyAbilityConditionsToEnemy(enemy, ability, dmgResult);
@@ -765,7 +800,7 @@ public class BattleManager {
         // 命中判定（ペナルティ考慮）
         int atkStat = getCombatStat(player, ability.getCheck().getAttackerStat());
         String defStatName = ability.getCheck().getDefenderStat();
-        int defStat = (defStatName != null && !defStatName.isEmpty()) ? enemy.getStatByName(defStatName) : 0;
+        int defStat = (defStatName != null && !defStatName.isEmpty()) ? getEnemyCombatStat(enemy, defStatName) : 0;
 
         // ペナルティ: 命中ベース値をoffHandHitPenalty分だけ補正してcheckHitを呼ぶ
         // overrideBaseChanceを使ってペナルティを適用する
@@ -792,9 +827,6 @@ public class BattleManager {
             double critMult = isCritical ? resolveCritMultiplier(player) : 1.0;
             double conditionMult = calcConditionDamageMultiplier(state.getPlayerConditions());
             int offDamage = (int) (offBase * offPenaltyMult * critMult * conditionMult);
-            if (state.isEnemyDefending()) {
-                offDamage /= 2;
-            }
 
             // 攻撃属性タグ（オフハンド武器のタグ + アビリティのタグ）
             java.util.List<String> offTags = new java.util.ArrayList<>();
@@ -807,7 +839,7 @@ public class BattleManager {
                     : "（命中" + dualWield.getOffHandHitPenalty() + "%・ダメージ×" + dualWield.getOffHandDamageMultiplier()
                             + "）";
 
-            // ダメージ適用パイプライン（固定軽減 → 耐性Trait → SP/HP適用 → ログ出力）
+            // ダメージ適用パイプライン（固定軽減 → 防御半減 → 割合カット → 耐性Trait → SP/HP適用 → ログ出力 → 被弾覚醒）
             DamageResult dmgResult = applyAttackDamageToEnemy(
                     enemy, offDamage, offTags, isCritical, critMult, "", penaltyMsg);
 
@@ -973,11 +1005,11 @@ public class BattleManager {
     }
 
     private int getCombatStat(Player p, String statName) {
-        if (statName == null || statName.isEmpty())
+        if (p == null || statName == null || statName.isEmpty())
             return 0;
 
         var stats = p.getCombatStats();
-        return switch (statName.toLowerCase()) {
+        int base = stats == null ? 0 : switch (statName.toLowerCase()) {
             case "might" -> stats.might();
             case "insight" -> stats.insight();
             case "finesse" -> stats.finesse();
@@ -985,11 +1017,28 @@ public class BattleManager {
             case "sensuality" -> stats.sensuality();
             default -> 0;
         };
+        int condBonus = (state != null) ? calcConditionStatBonus(state.getPlayerConditions(), statName) : 0;
+        return Math.max(0, base + condBonus);
+    }
+
+    private int getEnemyCombatStat(EnemyData enemy, String statName) {
+        if (enemy == null || statName == null || statName.isEmpty())
+            return 0;
+        int base = enemy.getStatByName(statName);
+        int condBonus = (state != null) ? calcConditionStatBonus(state.getEnemyConditions(), statName) : 0;
+        return Math.max(0, base + condBonus);
     }
 
     // 敵のターン処理
     private void processEnemyTurn(EnemyData enemy) {
         state.setEnemyDefending(false); // 敵ターン開始時に自身の防御状態を解除
+
+        // --- preventAction チェック（敵）---
+        String preventActionCondName = getPreventActionConditionName(state.getEnemyConditions());
+        if (preventActionCondName != null) {
+            ui.print("　［" + preventActionCondName + "］" + enemy.getName() + "は行動できない！");
+            return;
+        }
 
         // --- 相手のスタンスによる特殊トリガー（対抗呪文など）の判定枠 ---
         String pStanceStr = state.getCurrentPlayerStance();
@@ -998,13 +1047,23 @@ public class BattleManager {
         CombatBaseRules baseRules = CombatDataLoader.getBaseRules();
 
         // --- 1. ムーブの実行 ---
-        // --- movement_hindrance チェック（敵）---
         boolean enemyCanMove = true;
-        int enemyMovHindrance = getMaxConditionIntensity(state.getEnemyConditions(), "movement_hindrance");
-        if (enemyMovHindrance > 0) {
-            if (random.nextInt(100) + 1 <= enemyMovHindrance) {
-                ui.print("　［移動阻害］足を取られ、移動できなかった！");
-                enemyCanMove = false;
+        String enemyPreventMoveCondName = getPreventMovementConditionName(state.getEnemyConditions());
+        if (enemyPreventMoveCondName != null) {
+            if (!"stationary".equalsIgnoreCase(enemy.getAiType())) {
+                ui.print("　［" + enemyPreventMoveCondName + "］足が動かず、移動できない！");
+            }
+            enemyCanMove = false;
+        }
+
+        // --- movement_hindrance チェック（敵）---
+        if (enemyCanMove) {
+            int enemyMovHindrance = getMaxConditionIntensity(state.getEnemyConditions(), "movement_hindrance");
+            if (enemyMovHindrance > 0) {
+                if (random.nextInt(100) + 1 <= enemyMovHindrance) {
+                    ui.print("　［移動阻害］足を取られ、移動できなかった！");
+                    enemyCanMove = false;
+                }
             }
         }
 
@@ -1018,8 +1077,10 @@ public class BattleManager {
             } else if ("coward".equalsIgnoreCase(enemy.getAiType())) {
                 // Coward: 可能なら後退して距離を取る
                 if (state.getDistance() < 4) {
-                    if (state.getDistance() == 0 && getActivePlayerTraits().stream().anyMatch(t -> t != null
-                            && "SYSTEMIC".equals(t.getType()) && "VIGILANCE".equals(t.getSystemicEffect()))) {
+                    if (state.getDistance() == 0
+                            && getPreventActionConditionName(state.getPlayerConditions()) == null
+                            && getActivePlayerTraits().stream().anyMatch(t -> t != null
+                                    && "SYSTEMIC".equals(t.getType()) && "VIGILANCE".equals(t.getSystemicEffect()))) {
                         String pName = (player.getName() != null && !player.getName().isEmpty()) ? player.getName()
                                 : "冒険者";
                         ui.print("　" + pName + " は " + enemy.getName() + " が離れる隙を見逃さなかった！（警戒心による機会攻撃）");
@@ -1036,8 +1097,10 @@ public class BattleManager {
                     state.setDistance(state.getDistance() - 1);
                     ui.print("　" + enemy.getName() + " は間合いを詰めてきた。（現在距離: " + state.getDistance() + "）");
                 } else if (state.getDistance() < 2) {
-                    if (state.getDistance() == 0 && getActivePlayerTraits().stream().anyMatch(t -> t != null
-                            && "SYSTEMIC".equals(t.getType()) && "VIGILANCE".equals(t.getSystemicEffect()))) {
+                    if (state.getDistance() == 0
+                            && getPreventActionConditionName(state.getPlayerConditions()) == null
+                            && getActivePlayerTraits().stream().anyMatch(t -> t != null
+                                    && "SYSTEMIC".equals(t.getType()) && "VIGILANCE".equals(t.getSystemicEffect()))) {
                         String pName = (player.getName() != null && !player.getName().isEmpty()) ? player.getName()
                                 : "プレイヤー";
                         ui.print("　［機会攻撃］" + pName + "は離脱の隙を見逃さなかった！");
@@ -1086,14 +1149,13 @@ public class BattleManager {
             int enemyActHindrance = getMaxConditionIntensity(state.getEnemyConditions(), "action_hindrance");
             if (enemyActHindrance > 0 && random.nextInt(100) + 1 <= enemyActHindrance) {
                 ui.print("　［行動阻害］体の自由が利かず、行動できなかった！");
-                selectedAbilityId = null; // 行動キャンセル
+                return; // 行動キャンセル（maxUses消費なし）
             }
         }
         if (selectedAbilityId != null) {
-            // 回数カウントアップ
-            enemy.getRuleUsageCounts().put(matchedRule, enemy.getRuleUsageCounts().getOrDefault(matchedRule, 0) + 1);
-
             if ("flee".equalsIgnoreCase(selectedAbilityId)) {
+                // 回数カウントアップ
+                enemy.getRuleUsageCounts().put(matchedRule, enemy.getRuleUsageCounts().getOrDefault(matchedRule, 0) + 1);
                 // 特殊行動: 逃走 (現状メッセージのみ)
                 ui.print("　" + enemy.getName() + " は逃げ出した！");
                 enemy.setHp(0); // とりあえず倒した扱いにして戦闘終了させる
@@ -1104,6 +1166,18 @@ public class BattleManager {
                     return;
                 }
                 String nameOverride = (selectedChoice != null) ? selectedChoice.getNameOverride() : null;
+                String abilityName = (nameOverride != null && !nameOverride.isEmpty()) ? nameOverride : ability.getName();
+
+                // --- disabledTags（沈黙等）チェック（敵：maxUses消費前）---
+                String disabledCondName = getDisabledTagConditionName(state.getEnemyConditions(), ability.getTags());
+                if (disabledCondName != null) {
+                    ui.print("　［" + disabledCondName + "］" + enemy.getName() + "は［" + abilityName + "］を発動できなかった！");
+                    return; // 行動不発（maxUses消費なし）
+                }
+
+                // 回数カウントアップ
+                enemy.getRuleUsageCounts().put(matchedRule, enemy.getRuleUsageCounts().getOrDefault(matchedRule, 0) + 1);
+
                 java.util.List<String> description = (selectedChoice != null) ? selectedChoice.getDescription() : null;
                 executeEnemyAttack(enemy, ability, baseRules, nameOverride, description);
             }
@@ -1160,7 +1234,11 @@ public class BattleManager {
             return;
         }
 
-        ui.print("　" + enemy.getName() + "の攻撃！［" + abilityName + "］");
+        if ("self".equals(ability.getRangeType())) {
+            ui.print("　" + enemy.getName() + "の［" + abilityName + "］！");
+        } else {
+            ui.print("　" + enemy.getName() + "の攻撃！［" + abilityName + "］");
+        }
 
         if (description != null && !description.isEmpty()) {
             for (String line : description) {
@@ -1177,11 +1255,30 @@ public class BattleManager {
             return;
         }
 
+        // --- 自己対象 CombatCondition 付与処理（敵のself系アビリティ）---
+        if ("self".equals(ability.getRangeType()) && ability.getApplyCombatConditions() != null) {
+            for (var app : ability.getApplyCombatConditions()) {
+                int r = random.nextInt(100) + 1;
+                if (r <= app.getChance()) {
+                    applyCondition(state.getEnemyConditions(), app.getConditionId(),
+                            app.getIntensity(), app.getDuration());
+                    CombatConditionData cData = CombatConditionRegistry.getConditionById(app.getConditionId());
+                    if (cData != null) {
+                        ui.print("　→ " + enemy.getName() + "は［" + cData.getName() + "］状態になった！");
+                    }
+                }
+            }
+        }
+
+        if (ability.getCheck() == null) {
+            return;
+        }
+
         // 命中判定
         String atkStatName = ability.getCheck().getAttackerStat();
         if (atkStatName == null || atkStatName.isEmpty())
             atkStatName = "finesse";
-        int atkStatVal = enemy.getStatByName(atkStatName);
+        int atkStatVal = getEnemyCombatStat(enemy, atkStatName);
 
         String defStatName = ability.getCheck().getDefenderStat();
         if (defStatName == null || defStatName.isEmpty())
@@ -1194,112 +1291,141 @@ public class BattleManager {
                 getActivePlayerTraits());
 
         if (result.isHit) {
-            String dice = ability.getCheck().getDamageDice();
-            if (dice == null || dice.isEmpty() || "WEAPON".equalsIgnoreCase(dice)) {
-                dice = "1d4"; // 敵のデフォルト
-            }
-            int diceRoll = DiceRoller.roll(dice);
-
-            // ステータス加算計算（複合スケーリング対応）
-            int scalingStatVal = 0;
-            java.util.Map<String, Double> scalings = ability.getCheck().getScalings();
-            if (scalings != null && !scalings.isEmpty()) {
-                for (java.util.Map.Entry<String, Double> entry : scalings.entrySet()) {
-                    scalingStatVal += (int) (enemy.getStatByName(entry.getKey()) * entry.getValue());
-                }
-            } else {
-                scalingStatVal = (int) (enemy.getStatByName("might") * 0.5);
-            }
-            int baseDamage = diceRoll + scalingStatVal;
-
-            boolean isCritical = "BONUS".equals(rangeResult) || result.isCritical;
-            double critMult = isCritical ? baseRules.getDamage().getCritMultiplier() : 1.0;
-
-            double conditionMult = calcConditionDamageMultiplier(state.getEnemyConditions());
-            int totalDamage = (int) (baseDamage * critMult * conditionMult);
-
-            // アクセサリによるダメージ軽減
-            int reduction = 0;
-            if (player.getEquippedAccessories() != null) {
-                for (String accId : player.getEquippedAccessories()) {
-                    Item acc = ItemRegistry.getItemById(accId);
-                    if (acc != null) {
-                        reduction += acc.getDamageReduction();
-                    }
-                }
-            }
-            // 防御側（プレイヤー）Traitによるダメージ軽減
-            for (com.kh.tbrr.data.models.TraitData t : getActivePlayerTraits()) {
-                if (t != null) {
-                    reduction += t.getDamageReduction();
-                }
-            }
-
-            totalDamage = Math.max(0, totalDamage - reduction);
-
-            if (state.isPlayerDefending()) {
-                totalDamage /= 2; // プレイヤーが防御していればダメージ半減
-            }
-
-            // 耐性判定（DAMAGE_MODIFIER型Traitによるダメージ補正）
             java.util.List<String> atkTags = ability.getTags() != null
                     ? new java.util.ArrayList<>(ability.getTags())
                     : new java.util.ArrayList<>();
-            DamageModifierResult modResult = resolveAttackDamageModifier(
-                    getActivePlayerTraits(), atkTags, totalDamage);
-
             String playerName = player.getName() != null ? player.getName() : "プレイヤー";
-            String reduceMsg = reduction > 0 ? "（" + reduction + " 軽減）" : "";
-            String lead = isCritical ? "　→ クリティカル！ " : "　→ ";
-            // 通常ダメージ処理で確定した結果（吸収時は null のまま。状態異常付与のSP防壁判定に使用）
+            String rawDice = ability.getCheck().getDamageDice();
+            boolean isNoDamageAbility = "0".equals(rawDice) || "NONE".equalsIgnoreCase(rawDice);
             DamageResult dmgResult = null;
 
-            if (modResult.isAbsorb) {
-                // 吸収：HPダメージなし、プレイヤーSPを増加
-                int newSp = Math.min(com.kh.tbrr.data.models.Player.SP_MAX,
-                        player.getCurrentSp() + modResult.finalDamage);
-                player.setCurrentSp(newSp);
-                ui.print("　→ " + playerName + "は攻撃を吸収した！（SP " + modResult.finalDamage + " 回復）" + reduceMsg);
-                if (ui instanceof JavaFXUI) {
-                    ((JavaFXUI) ui).appendBattleLog(
-                            enemy.getName() + "の攻撃！" + playerName + "が" + modResult.finalDamage + "ダメージ吸収！SP回復"
-                                    + (isCritical ? "［クリティカル］" : ""));
+            if (isNoDamageAbility) {
+                // ダメージなしのデバフ専用技：ダメージ計算・ダメージログ出力をスキップし、耐性（無効・吸収）のみ判定
+                DamageModifierResult modResult = resolveAttackDamageModifier(
+                        getActivePlayerTraits(), atkTags, 0);
+                if (modResult.isAbsorb || modResult.isImmune) {
+                    String modifierMsg = modResult.modifierName != null ? "（" + modResult.modifierName + "）" : "";
+                    ui.print("　→ " + playerName + "には効果がなかった！" + modifierMsg);
+                } else {
+                    dmgResult = new DamageResult(0, 0);
                 }
-                ui.printPlayerStatus(player);
             } else {
-                // 通常ダメージ処理（SP→HPの順）
-                boolean isPenetrating = false;
-                dmgResult = player.applyBattleDamage(modResult.finalDamage, isPenetrating);
-                int hpDamage = dmgResult.actualHpDamage();
-                int spAbsorbed = dmgResult.actualSpDamage();
+                String dice = rawDice;
+                if (dice == null || dice.isEmpty() || "WEAPON".equalsIgnoreCase(dice)) {
+                    dice = "1d4"; // 敵のデフォルト
+                }
+                int diceRoll = DiceRoller.roll(dice);
 
-                String modifierMsg = modResult.modifierName != null ? "（" + modResult.modifierName + "）" : "";
-                String spMsg = "";
-                if (spAbsorbed > 0 && hpDamage > 0) {
-                    spMsg = "（SP " + spAbsorbed + " 破壊 / HP " + hpDamage + "）";
-                } else if (spAbsorbed > 0 && hpDamage == 0) {
-                    spMsg = "（SPで防護）";
+                // ステータス加算計算（複合スケーリング対応）
+                int scalingStatVal = 0;
+                java.util.Map<String, Double> scalings = ability.getCheck().getScalings();
+                if (scalings != null && !scalings.isEmpty()) {
+                    for (java.util.Map.Entry<String, Double> entry : scalings.entrySet()) {
+                        scalingStatVal += (int) (getEnemyCombatStat(enemy, entry.getKey()) * entry.getValue());
+                    }
+                } else {
+                    scalingStatVal = (int) (getEnemyCombatStat(enemy, "might") * 0.5);
                 }
-                ui.print(
-                        lead + playerName + "に " + modResult.finalDamage + " のダメージ！" + modifierMsg + spMsg + reduceMsg);
-                // サブウィンドウのログに要約を追記
-                if (ui instanceof JavaFXUI) {
-                    String logSummary = enemy.getName() + "の攻撃！" + modResult.finalDamage + "ダメージ"
-                            + (isCritical ? "［クリティカル］" : "")
-                            + (modResult.modifierName != null ? "［" + modResult.modifierName + "］" : "")
-                            + (spAbsorbed > 0 ? "（SP " + spAbsorbed + " 破壊 / HP " + hpDamage + "）" : "");
-                    ((JavaFXUI) ui).appendBattleLog(logSummary);
+                int baseDamage = diceRoll + scalingStatVal;
+
+                boolean isCritical = "BONUS".equals(rangeResult) || result.isCritical;
+                double critMult = isCritical ? baseRules.getDamage().getCritMultiplier() : 1.0;
+
+                // 1. 基礎ダメージ（与ダメ倍率込）
+                double conditionMult = calcConditionDamageMultiplier(state.getEnemyConditions());
+                int totalDamage = (int) (baseDamage * critMult * conditionMult);
+
+                // 2. 固定値軽減（アクセサリDR + 防御側Trait DR + 防御側Condition DR）
+                int reduction = 0;
+                if (player.getEquippedAccessories() != null) {
+                    for (String accId : player.getEquippedAccessories()) {
+                        Item acc = ItemRegistry.getItemById(accId);
+                        if (acc != null) {
+                            reduction += acc.getDamageReduction();
+                        }
+                    }
                 }
-                ui.printPlayerStatus(player); // 右パネルのHP/AP表示を更新
+                for (com.kh.tbrr.data.models.TraitData t : getActivePlayerTraits()) {
+                    if (t != null) {
+                        reduction += t.getDamageReduction();
+                    }
+                }
+                reduction += calcConditionDamageReduction(state.getPlayerConditions());
+                totalDamage = Math.max(0, totalDamage - reduction);
+
+                // 3. 防御半減
+                if (state.isPlayerDefending()) {
+                    totalDamage /= 2;
+                }
+
+                // 4. 割合カット（鉄壁等の damageTakenCutPercent）
+                int cutPercent = calcConditionDamageTakenCutPercent(state.getPlayerConditions());
+                if (cutPercent > 0) {
+                    totalDamage = (int) (totalDamage * (1.0 - Math.min(100, cutPercent) * 0.01));
+                }
+
+                // 5. 耐性判定（DAMAGE_MODIFIER型Traitによるダメージ補正）
+                DamageModifierResult modResult = resolveAttackDamageModifier(
+                        getActivePlayerTraits(), atkTags, totalDamage);
+
+                String reduceMsg = reduction > 0 ? "（" + reduction + " 軽減）" : "";
+                String lead = isCritical ? "　→ クリティカル！ " : "　→ ";
+
+                if (modResult.isAbsorb) {
+                    // 吸収：HPダメージなし、プレイヤーSPを増加
+                    int newSp = Math.min(com.kh.tbrr.data.models.Player.SP_MAX,
+                            player.getCurrentSp() + modResult.finalDamage);
+                    player.setCurrentSp(newSp);
+                    ui.print("　→ " + playerName + "は攻撃を吸収した！（SP " + modResult.finalDamage + " 回復）" + reduceMsg);
+                    if (ui instanceof JavaFXUI) {
+                        ((JavaFXUI) ui).appendBattleLog(
+                                enemy.getName() + "の攻撃！" + playerName + "が" + modResult.finalDamage + "ダメージ吸収！SP回復"
+                                        + (isCritical ? "［クリティカル］" : ""));
+                    }
+                    ui.printPlayerStatus(player);
+                } else {
+                    // 6. 通常ダメージ処理（SP→HPの順）
+                    boolean isPenetrating = false;
+                    DamageResult applied = player.applyBattleDamage(modResult.finalDamage, isPenetrating);
+                    int hpDamage = applied.actualHpDamage();
+                    int spAbsorbed = applied.actualSpDamage();
+
+                    String modifierMsg = modResult.modifierName != null ? "（" + modResult.modifierName + "）" : "";
+                    String spMsg = "";
+                    if (spAbsorbed > 0 && hpDamage > 0) {
+                        spMsg = "（SP " + spAbsorbed + " 破壊 / HP " + hpDamage + "）";
+                    } else if (spAbsorbed > 0 && hpDamage == 0) {
+                        spMsg = "（SPで防護）";
+                    }
+                    ui.print(
+                            lead + playerName + "に " + modResult.finalDamage + " のダメージ！" + modifierMsg + spMsg + reduceMsg);
+                    // サブウィンドウのログに要約を追記
+                    if (ui instanceof JavaFXUI) {
+                        String logSummary = enemy.getName() + "の攻撃！" + modResult.finalDamage + "ダメージ"
+                                + (isCritical ? "［クリティカル］" : "")
+                                + (modResult.modifierName != null ? "［" + modResult.modifierName + "］" : "")
+                                + (spAbsorbed > 0 ? "（SP " + spAbsorbed + " 破壊 / HP " + hpDamage + "）" : "");
+                        ((JavaFXUI) ui).appendBattleLog(logSummary);
+                    }
+                    ui.printPlayerStatus(player); // 右パネルのHP/AP表示を更新
+
+                    // 実ダメージ発生時の睡眠等解除（その攻撃自身の追加効果付与より前）
+                    checkAndWakeOnDamage(state.getPlayerConditions(), playerName, applied);
+
+                    if (!modResult.isImmune) {
+                        dmgResult = applied;
+                    }
+                }
             }
 
             // --- 敵アビリティによる CombatCondition 付与（SP防壁判定を含む共通処理） ---
-            // 吸収・無効の場合（dmgResult == null）やダメージ0の場合は、共通メソッド内でデバフも発生させない
+            // 吸収・無効の場合（dmgResult == null）は共通メソッド内でデバフも発生させない
             applyCombatConditions(
                     state.getPlayerConditions(),
                     playerName,
                     ability.getApplyCombatConditions(),
-                    dmgResult);
+                    dmgResult,
+                    player.getCurrentSp());
         } else {
             String playerName = player.getName() != null ? player.getName() : "プレイヤー";
             ui.print("　→ " + playerName + "は攻撃をかわした！");
@@ -1329,7 +1455,7 @@ public class BattleManager {
         String defStatName = ability.getCheck().getDefenderStat();
         if (defStatName == null || defStatName.isEmpty())
             defStatName = "finesse";
-        int defStatVal = enemy.getStatByName(defStatName);
+        int defStatVal = getEnemyCombatStat(enemy, defStatName);
 
         HitResult result = checkHit(atkStatVal, defStatVal, ability.getCheck().getBaseChance(),
                 state.isEnemyDefending(),
@@ -1368,11 +1494,7 @@ public class BattleManager {
             double conditionMult = calcConditionDamageMultiplier(state.getPlayerConditions());
             int totalDamage = (int) (baseDamage * critMult * conditionMult);
 
-            if (state.isEnemyDefending()) {
-                totalDamage /= 2;
-            }
-
-            // ダメージ適用パイプライン（固定軽減 → 耐性Trait → SP/HP適用 → ログ出力）
+            // ダメージ適用パイプライン（固定軽減 → 防御半減 → 割合カット → 耐性Trait → SP/HP適用 → ログ出力 → 被弾覚醒）
             DamageResult dmgResult = applyAttackDamageToEnemy(
                     enemy, totalDamage, tagsForMastery, isCritical, critMult, "", "");
 
@@ -1389,17 +1511,20 @@ public class BattleManager {
     // 将来的にプレイヤーと同様のアビリティパイプラインに揃える予定。
     private void executeEnemyOpportunityAttack(Player p) {
         CombatBaseRules baseRules = CombatDataLoader.getBaseRules();
-        HitResult result = checkHit(state.getCurrentEnemy().getFinesse(), p.getCombatStats().finesse(), null,
+        HitResult result = checkHit(getEnemyCombatStat(state.getCurrentEnemy(), "finesse"),
+                getCombatStat(p, "finesse"), null,
                 state.isPlayerDefending(), state.getEnemyConditions(), state.getPlayerConditions(),
                 getActiveEnemyTraits(), getActivePlayerTraits());
 
         if (result.isHit) {
             int diceRoll = DiceRoller.roll("1d4");
-            int scalingStatVal = (int) (state.getCurrentEnemy().getMight() * baseRules.getGlobalStatScaling());
+            int scalingStatVal = (int) (getEnemyCombatStat(state.getCurrentEnemy(), "might")
+                    * baseRules.getGlobalStatScaling());
             double conditionMult = calcConditionDamageMultiplier(state.getEnemyConditions());
             int totalDamage = (int) ((diceRoll + scalingStatVal)
                     * (result.isCritical ? baseRules.getDamage().getCritMultiplier() : 1.0) * conditionMult);
 
+            // 2. 固定値軽減（アクセサリDR + 防御側Trait DR + 防御側Condition DR）
             int reduction = 0;
             if (p.getEquippedAccessories() != null) {
                 for (String accId : p.getEquippedAccessories()) {
@@ -1409,11 +1534,25 @@ public class BattleManager {
                     }
                 }
             }
+            for (com.kh.tbrr.data.models.TraitData t : getActivePlayerTraits()) {
+                if (t != null) {
+                    reduction += t.getDamageReduction();
+                }
+            }
+            reduction += calcConditionDamageReduction(state.getPlayerConditions());
             totalDamage = Math.max(0, totalDamage - reduction);
+
+            // 3. 防御半減
             if (state.isPlayerDefending())
                 totalDamage /= 2;
 
-            // 敵機会攻撃のダメージ処理（SP→HPの順）
+            // 4. 割合カット（鉄壁等の damageTakenCutPercent）
+            int cutPercent = calcConditionDamageTakenCutPercent(state.getPlayerConditions());
+            if (cutPercent > 0) {
+                totalDamage = (int) (totalDamage * (1.0 - Math.min(100, cutPercent) * 0.01));
+            }
+
+            // 6. 敵機会攻撃のダメージ処理（SP→HPの順）
             boolean isPenetrating = false;
             DamageResult dmgResult = p.applyBattleDamage(totalDamage, isPenetrating);
             int hpDamage = dmgResult.actualHpDamage();
@@ -1427,8 +1566,12 @@ public class BattleManager {
                 spMsg = "（SPで防護）";
             }
             String lead = result.isCritical ? "　→ クリティカル！ " : "　→ ";
-            ui.print(lead + "機会攻撃命中！ プレイヤーに " + totalDamage + " のダメージ！" + spMsg + reduceMsg);
+            String playerName = p.getName() != null ? p.getName() : "プレイヤー";
+            ui.print(lead + "機会攻撃命中！ " + playerName + "に " + totalDamage + " のダメージ！" + spMsg + reduceMsg);
             ui.printPlayerStatus(p);
+
+            // 実ダメージ発生時の睡眠等解除
+            checkAndWakeOnDamage(state.getPlayerConditions(), playerName, dmgResult);
         } else {
             ui.print("　→ 機会攻撃を回避した！");
         }
@@ -1456,7 +1599,7 @@ public class BattleManager {
         if (state == null || state.getCurrentEnemy() == null)
             return new HitChanceDetails(0, 0, 0, 0);
 
-        int previewFinesse = player.getCombatStats().finesse();
+        int previewFinesse = getCombatStat(player, "finesse");
         java.util.List<com.kh.tbrr.data.models.TraitData> previewTraits = new java.util.ArrayList<>(
                 getActivePlayerTraits());
 
@@ -1475,8 +1618,9 @@ public class BattleManager {
                 }
             }
         }
+        previewFinesse = Math.max(0, previewFinesse);
 
-        return calculateHitChanceDetails(previewFinesse, state.getCurrentEnemy().getFinesse(), null,
+        return calculateHitChanceDetails(previewFinesse, getEnemyCombatStat(state.getCurrentEnemy(), "finesse"), null,
                 state.isEnemyDefending(), state.getPlayerConditions(), state.getEnemyConditions(), previewTraits,
                 getActiveEnemyTraits());
     }
@@ -1484,7 +1628,8 @@ public class BattleManager {
     public HitChanceDetails getSimulatedEnemyHitChance() {
         if (state == null || state.getCurrentEnemy() == null)
             return new HitChanceDetails(0, 0, 0, 0);
-        return calculateHitChanceDetails(state.getCurrentEnemy().getFinesse(), player.getCombatStats().finesse(), null,
+        return calculateHitChanceDetails(getEnemyCombatStat(state.getCurrentEnemy(), "finesse"),
+                getCombatStat(player, "finesse"), null,
                 state.isPlayerDefending(), state.getEnemyConditions(), state.getPlayerConditions(),
                 getActiveEnemyTraits(),
                 getActivePlayerTraits());
@@ -1579,27 +1724,27 @@ public class BattleManager {
     }
 
     /**
-     * ターン終了時の状態異常更新。DOTダメージを対象に与えてからターンを減算する。
+     * ターン終了時の状態異常更新。DOTダメージおよびHP/SP再生を対象に適用してからターンを減算する。
      * 
      * @param conditions   更新対象の状態リスト
-     * @param targetPlayer DOTダメージを受けるプレイヤー（nullなら敵対象）
-     * @param targetEnemy  DOTダメージを受ける敵（nullならプレイヤー対象）
+     * @param targetPlayer 対象のプレイヤー（nullなら敵対象）
+     * @param targetEnemy  対象の敵（nullならプレイヤー対象）
      */
     private void updateConditionsForTarget(
             java.util.List<BattleState.ActiveCombatCondition> conditions,
             Player targetPlayer, EnemyData targetEnemy) {
         java.util.Iterator<BattleState.ActiveCombatCondition> it = conditions.iterator();
+        boolean playerStatusChanged = false;
         while (it.hasNext()) {
             BattleState.ActiveCombatCondition c = it.next();
             CombatConditionData data = CombatConditionRegistry.getConditionById(c.getConditionId());
 
-            // --- DOTダメージ処理 ---
             if (data != null && data.getModifiers() != null) {
-                // intensity > 0 ならアビリティ側で指定された強度、なければJSON定義のデフォルト値を使用
+                int effIntensity = getEffectiveIntensity(c, data);
+
+                // --- DOTダメージ処理（継続ダメージでは睡眠 wakeOnDamage は解除しない） ---
                 int defaultDmg = data.getModifiers().getDotDamage();
-                // 継続ダメージを与えるのは dotDamage > 0 を持つ状態（dot）のみ。
-                // 移動阻害・行動阻害など、intensity が「失敗率(%)」の状態をダメージ量と誤解しない。
-                int dotDmg = (defaultDmg > 0 && c.getIntensity() > 0) ? c.getIntensity() : defaultDmg;
+                int dotDmg = (defaultDmg > 0 && effIntensity > 0) ? effIntensity : defaultDmg;
                 if (dotDmg > 0) {
                     if (targetPlayer != null) {
                         DamageResult dotResult = targetPlayer.applyBattleDamage(dotDmg, false);
@@ -1612,6 +1757,7 @@ public class BattleManager {
                             spMsg = "（SPで防護）";
                         }
                         ui.print("　→ ［" + data.getName() + "］" + pName + "に " + dotDmg + " のダメージ！" + spMsg);
+                        playerStatusChanged = true;
                     } else if (targetEnemy != null) {
                         DamageResult dotResult = targetEnemy.applyBattleDamage(dotDmg, false);
                         String spMsg = "";
@@ -1623,6 +1769,38 @@ public class BattleManager {
                         }
                         ui.print("　→ ［" + data.getName() + "］" + targetEnemy.getName() + "に " + dotDmg + " のダメージ！"
                                 + spMsg);
+                    }
+                }
+
+                // --- HP再生処理（hpRegen > 0） ---
+                int defaultHpRegen = data.getModifiers().getHpRegen();
+                int hpRegen = (defaultHpRegen > 0 && effIntensity > 0) ? effIntensity : defaultHpRegen;
+                if (hpRegen > 0) {
+                    if (targetPlayer != null) {
+                        targetPlayer.modifyHp(hpRegen);
+                        String pName = targetPlayer.getName() != null ? targetPlayer.getName() : "プレイヤー";
+                        ui.print("　→ ［" + data.getName() + "］" + pName + "のHPが " + hpRegen + " 回復した！");
+                        playerStatusChanged = true;
+                    } else if (targetEnemy != null) {
+                        targetEnemy.setHp(Math.min(targetEnemy.getMaxHp(), targetEnemy.getHp() + hpRegen));
+                        ui.print("　→ ［" + data.getName() + "］" + targetEnemy.getName() + "のHPが " + hpRegen
+                                + " 回復した！");
+                    }
+                }
+
+                // --- SP再生処理（spRegen > 0） ---
+                int defaultSpRegen = data.getModifiers().getSpRegen();
+                int spRegen = (defaultSpRegen > 0 && effIntensity > 0) ? effIntensity : defaultSpRegen;
+                if (spRegen > 0) {
+                    if (targetPlayer != null) {
+                        targetPlayer.modifySp(spRegen);
+                        String pName = targetPlayer.getName() != null ? targetPlayer.getName() : "プレイヤー";
+                        ui.print("　→ ［" + data.getName() + "］" + pName + "のSPが " + spRegen + " 回復した！");
+                        playerStatusChanged = true;
+                    } else if (targetEnemy != null) {
+                        targetEnemy.modifySp(spRegen);
+                        ui.print("　→ ［" + data.getName() + "］" + targetEnemy.getName() + "のSPが " + spRegen
+                                + " 回復した！");
                     }
                 }
             }
@@ -1638,6 +1816,40 @@ public class BattleManager {
                 }
             }
         }
+        if (playerStatusChanged && targetPlayer != null) {
+            ui.printPlayerStatus(targetPlayer);
+        }
+    }
+
+    /**
+     * 状態インスタンスの実効強度を返す（intensity > 0 ならその値、0以下なら定義側の defaultIntensity）。
+     */
+    private int getEffectiveIntensity(BattleState.ActiveCombatCondition c, CombatConditionData data) {
+        if (c != null && c.getIntensity() > 0) {
+            return c.getIntensity();
+        }
+        return (data != null) ? data.getDefaultIntensity() : 0;
+    }
+
+    /**
+     * アクティブな戦闘状態による基礎ステータス一時補正（実数値）を合算して返す。
+     */
+    private int calcConditionStatBonus(java.util.List<BattleState.ActiveCombatCondition> conditions, String statName) {
+        if (conditions == null || statName == null || statName.isEmpty())
+            return 0;
+        String key = statName.toLowerCase();
+        int bonus = 0;
+        for (BattleState.ActiveCombatCondition c : conditions) {
+            CombatConditionData data = CombatConditionRegistry.getConditionById(c.getConditionId());
+            if (data != null && data.getModifiers() != null && data.getModifiers().getStatBonuses() != null) {
+                Integer factor = data.getModifiers().getStatBonuses().get(key);
+                if (factor != null && factor != 0) {
+                    int effIntensity = getEffectiveIntensity(c, data);
+                    bonus += factor * effIntensity;
+                }
+            }
+        }
+        return bonus;
     }
 
     private int calcConditionAccuracyBonus(java.util.List<BattleState.ActiveCombatCondition> conditions) {
@@ -1648,7 +1860,13 @@ public class BattleManager {
             CombatConditionData data = CombatConditionRegistry
                     .getConditionById(c.getConditionId());
             if (data != null && data.getModifiers() != null) {
-                bonus += data.getModifiers().getAccuracyBonus();
+                double scale = data.getModifiers().getAccuracyIntensityScale();
+                int effIntensity = getEffectiveIntensity(c, data);
+                if (scale != 0.0 && effIntensity > 0) {
+                    bonus += (int) (effIntensity * scale);
+                } else {
+                    bonus += data.getModifiers().getAccuracyBonus();
+                }
             }
         }
         return bonus;
@@ -1662,7 +1880,13 @@ public class BattleManager {
             CombatConditionData data = CombatConditionRegistry
                     .getConditionById(c.getConditionId());
             if (data != null && data.getModifiers() != null) {
-                bonus += data.getModifiers().getAvoidanceBonus();
+                double scale = data.getModifiers().getAvoidanceIntensityScale();
+                int effIntensity = getEffectiveIntensity(c, data);
+                if (scale != 0.0 && effIntensity > 0) {
+                    bonus += (int) (effIntensity * scale);
+                } else {
+                    bonus += data.getModifiers().getAvoidanceBonus();
+                }
             }
         }
         return bonus;
@@ -1676,10 +1900,106 @@ public class BattleManager {
             CombatConditionData data = CombatConditionRegistry
                     .getConditionById(c.getConditionId());
             if (data != null && data.getModifiers() != null) {
-                mult *= data.getModifiers().getDamageMultiplier();
+                if (data.getModifiers().isDamageDealtPercentUp()) {
+                    int effIntensity = getEffectiveIntensity(c, data);
+                    mult *= (1.0 + (effIntensity * 0.01));
+                } else {
+                    mult *= data.getModifiers().getDamageMultiplier();
+                }
             }
         }
         return mult;
+    }
+
+    private int calcConditionDamageReduction(java.util.List<BattleState.ActiveCombatCondition> conditions) {
+        if (conditions == null)
+            return 0;
+        int reduction = 0;
+        for (BattleState.ActiveCombatCondition c : conditions) {
+            CombatConditionData data = CombatConditionRegistry.getConditionById(c.getConditionId());
+            if (data != null && data.getModifiers() != null) {
+                reduction += data.getModifiers().getDamageReduction();
+            }
+        }
+        return reduction;
+    }
+
+    private int calcConditionDamageTakenCutPercent(java.util.List<BattleState.ActiveCombatCondition> conditions) {
+        if (conditions == null)
+            return 0;
+        int cutPercent = 0;
+        for (BattleState.ActiveCombatCondition c : conditions) {
+            CombatConditionData data = CombatConditionRegistry.getConditionById(c.getConditionId());
+            if (data != null && data.getModifiers() != null && data.getModifiers().getDamageTakenCutPercent() > 0) {
+                int effIntensity = getEffectiveIntensity(c, data);
+                cutPercent += (effIntensity > 0) ? effIntensity : data.getModifiers().getDamageTakenCutPercent();
+            }
+        }
+        return Math.min(100, cutPercent);
+    }
+
+    private String getPreventActionConditionName(java.util.List<BattleState.ActiveCombatCondition> conditions) {
+        if (conditions == null)
+            return null;
+        for (BattleState.ActiveCombatCondition c : conditions) {
+            CombatConditionData data = CombatConditionRegistry.getConditionById(c.getConditionId());
+            if (data != null && data.getModifiers() != null && data.getModifiers().isPreventAction()) {
+                return data.getName();
+            }
+        }
+        return null;
+    }
+
+    private String getPreventMovementConditionName(java.util.List<BattleState.ActiveCombatCondition> conditions) {
+        if (conditions == null)
+            return null;
+        for (BattleState.ActiveCombatCondition c : conditions) {
+            CombatConditionData data = CombatConditionRegistry.getConditionById(c.getConditionId());
+            if (data != null && data.getModifiers() != null && data.getModifiers().isPreventMovement()) {
+                return data.getName();
+            }
+        }
+        return null;
+    }
+
+    private String getDisabledTagConditionName(
+            java.util.List<BattleState.ActiveCombatCondition> conditions,
+            java.util.List<String> abilityTags) {
+        if (conditions == null || abilityTags == null || abilityTags.isEmpty())
+            return null;
+        for (BattleState.ActiveCombatCondition c : conditions) {
+            CombatConditionData data = CombatConditionRegistry.getConditionById(c.getConditionId());
+            if (data != null && data.getModifiers() != null && data.getModifiers().getDisabledTags() != null) {
+                java.util.List<String> disabled = data.getModifiers().getDisabledTags();
+                if (abilityTags.stream().anyMatch(disabled::contains)) {
+                    return data.getName();
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 直接攻撃で実ダメージ（HPまたはSPダメージが1以上）が発生した際、wakeOnDamage == true な状態を解除する。
+     */
+    private void checkAndWakeOnDamage(
+            java.util.List<BattleState.ActiveCombatCondition> conditions,
+            String targetName,
+            DamageResult dmgResult) {
+        if (conditions == null || dmgResult == null)
+            return;
+        if (dmgResult.actualHpDamage() <= 0 && dmgResult.actualSpDamage() <= 0)
+            return;
+
+        java.util.Iterator<BattleState.ActiveCombatCondition> it = conditions.iterator();
+        while (it.hasNext()) {
+            BattleState.ActiveCombatCondition c = it.next();
+            CombatConditionData data = CombatConditionRegistry.getConditionById(c.getConditionId());
+            if (data != null && data.getModifiers() != null && data.getModifiers().isWakeOnDamage()) {
+                it.remove();
+                ui.print("　→ " + targetName + "は攻撃の衝撃で［" + data.getName() + "］から目を覚ました！");
+            }
+        }
     }
 
     private static class HitResult {
@@ -1696,16 +2016,19 @@ public class BattleManager {
      * 耐性判定の結果を保持する内部クラス。
      * finalDamage: 補正後のダメージ値
      * isAbsorb: 吸収が発動した場合true（呼び出し元でSP増加処理を行う）
+     * isImmune: 無効が発動した場合true（呼び出し元で追加効果付与をスキップする）
      * modifierName: 適用された耐性名（なければnull）
      */
     private static class DamageModifierResult {
         public final int finalDamage;
         public final boolean isAbsorb;
+        public final boolean isImmune;
         public final String modifierName;
 
-        public DamageModifierResult(int finalDamage, boolean isAbsorb, String modifierName) {
+        public DamageModifierResult(int finalDamage, boolean isAbsorb, boolean isImmune, String modifierName) {
             this.finalDamage = finalDamage;
             this.isAbsorb = isAbsorb;
+            this.isImmune = isImmune;
             this.modifierName = modifierName;
         }
     }
@@ -1717,7 +2040,7 @@ public class BattleManager {
      *
      * @param defenderTraits 防御側のアクティブなTrait一覧
      * @param attackTags     攻撃側のタグ一覧
-     * @param damage         耐扇判定前のダメージ値
+     * @param damage         耐性判定前のダメージ値
      * @return 補正後のダメージ結果
      */
     private DamageModifierResult resolveAttackDamageModifier(
@@ -1726,10 +2049,10 @@ public class BattleManager {
             int damage) {
 
         if (defenderTraits == null || attackTags == null || attackTags.isEmpty()) {
-            return new DamageModifierResult(damage, false, null);
+            return new DamageModifierResult(damage, false, false, null);
         }
 
-        // ヒットした耐扇効果の最高優先度を追跡する
+        // ヒットした耐性効果の最高優先度を追跡する
         // 優先度: ABSORB=4, IMMUNE=3, RESIST=2, WEAKNESS=1
         int bestPriority = 0;
         String bestEffect = null;
@@ -1764,25 +2087,25 @@ public class BattleManager {
         }
 
         if (bestEffect == null) {
-            // 該当する耐扇なし
-            return new DamageModifierResult(damage, false, null);
+            // 該当する耐性なし
+            return new DamageModifierResult(damage, false, false, null);
         }
 
         return switch (bestEffect) {
-            case "ABSORB" -> new DamageModifierResult(damage, true, bestTraitName);
-            case "IMMUNE" -> new DamageModifierResult(0, false, bestTraitName);
-            case "RESIST" -> new DamageModifierResult((int) (damage * 0.5), false, bestTraitName);
-            case "WEAKNESS" -> new DamageModifierResult((int) (damage * 2.0), false, bestTraitName);
-            default -> new DamageModifierResult(damage, false, null);
+            case "ABSORB" -> new DamageModifierResult(damage, true, false, bestTraitName);
+            case "IMMUNE" -> new DamageModifierResult(0, false, true, bestTraitName);
+            case "RESIST" -> new DamageModifierResult((int) (damage * 0.5), false, false, bestTraitName);
+            case "WEAKNESS" -> new DamageModifierResult((int) (damage * 2.0), false, false, bestTraitName);
+            default -> new DamageModifierResult(damage, false, false, null);
         };
     }
 
     /**
      * プレイヤー側の攻撃ダメージを敵に適用する共通パイプライン。
-     * 固定軽減 → 耐性Trait（DAMAGE_MODIFIER） → SP/HP適用（またはSP吸収回復） → メイン＆サブウィンドウログ出力
+     * 固定軽減 → 防御半減 → 割合カット → 耐性Trait（DAMAGE_MODIFIER） → SP/HP適用（またはSP吸収回復） → メイン＆サブウィンドウログ出力 → 被弾覚醒
      * を一元管理する。
      * 
-     * @return SP/HPへの実ダメージ結果（DamageResult）。吸収時は null。
+     * @return SP/HPへの実ダメージ結果（DamageResult）。吸収・無効時は null。
      */
     private DamageResult applyAttackDamageToEnemy(
             EnemyData enemy,
@@ -1793,19 +2116,31 @@ public class BattleManager {
             String hitPrefix,
             String diceDetailMsg) {
 
-        // 1. 敵の固定ダメージ軽減（金属系の敵本体 + 敵Trait）
+        // 2. 敵の固定ダメージ軽減（金属系の敵本体 + 敵Trait + 敵Condition）
         int enemyDmgReduction = enemy.getDamageReduction();
         for (com.kh.tbrr.data.models.TraitData t : getActiveEnemyTraits()) {
             if (t != null) {
                 enemyDmgReduction += t.getDamageReduction();
             }
         }
+        enemyDmgReduction += calcConditionDamageReduction(state.getEnemyConditions());
         int reducedDamage = preMitigationDamage;
         if (enemyDmgReduction > 0) {
             reducedDamage = Math.max(0, reducedDamage - enemyDmgReduction);
         }
 
-        // 2. 耐性判定（DAMAGE_MODIFIER型Trait）
+        // 3. 防御半減
+        if (state.isEnemyDefending()) {
+            reducedDamage /= 2;
+        }
+
+        // 4. 割合カット（鉄壁等の damageTakenCutPercent）
+        int cutPercent = calcConditionDamageTakenCutPercent(state.getEnemyConditions());
+        if (cutPercent > 0) {
+            reducedDamage = (int) (reducedDamage * (1.0 - Math.min(100, cutPercent) * 0.01));
+        }
+
+        // 5. 耐性判定（DAMAGE_MODIFIER型Trait）
         DamageModifierResult modResult = resolveAttackDamageModifier(
                 getActiveEnemyTraits(), attackTags, reducedDamage);
 
@@ -1825,7 +2160,7 @@ public class BattleManager {
             }
             return null;
         } else {
-            // 通常ダメージ処理（SP→HPの順）
+            // 6. 通常ダメージ処理（SP→HPの順）
             boolean isPenetrating = false;
             DamageResult dmgResult = enemy.applyBattleDamage(modResult.finalDamage, isPenetrating);
             int hpDamage = dmgResult.actualHpDamage();
@@ -1849,7 +2184,11 @@ public class BattleManager {
                         + (spAbsorbed > 0 ? "（SP " + spAbsorbed + " 破壊 / HP " + hpDamage + "）" : "");
                 ((JavaFXUI) ui).appendBattleLog(logSummary);
             }
-            return dmgResult;
+
+            // 実ダメージ発生時の睡眠等解除（その攻撃自身の追加効果付与より前）
+            checkAndWakeOnDamage(state.getEnemyConditions(), enemy.getName(), dmgResult);
+
+            return modResult.isImmune ? null : dmgResult;
         }
     }
 
@@ -1865,15 +2204,17 @@ public class BattleManager {
                 state.getEnemyConditions(),
                 enemy.getName(),
                 ability.getApplyCombatConditions(),
-                dmgResult);
+                dmgResult,
+                enemy.getCurrentSp());
     }
 
     /**
      * 攻撃命中時のCombatCondition付与を判定・適用する共通メソッド（プレイヤー→敵／敵→プレイヤー共通）。
      * <ul>
-     * <li>吸収（dmgResult == null）またはダメージ0の場合は付与しない。</li>
-     * <li>SP防壁：SPで受け止め切った一撃（SPが1以上削られ、HPには通らなかった）では、
-     * spBlockable な状態異常は付与されない。ただし付与設定の ignoreSpBlock が true なら貫通する。</li>
+     * <li>吸収または無効（dmgResult == null）の場合は付与しない。</li>
+     * <li>ダメージ0（デバフ専用技や固定軽減による0ダメージ）でも付与判定を行う。</li>
+     * <li>SP防壁：ダメージをSPで受け止め切った一撃、またはダメージ0で対象に現在SPが1以上残っている場合は、
+     * spBlockable な状態異常（ハードCC）は付与されない。ただし付与設定の ignoreSpBlock が true なら貫通する。</li>
      * <li>各付与エントリは完全に独立して判定し、防がれても break せず continue で次の付与へ進む。</li>
      * </ul>
      * ※AP不足の自爆転倒や self 系アビリティの自己付与は別経路のため、本メソッドの対象外。
@@ -1882,16 +2223,15 @@ public class BattleManager {
             java.util.List<BattleState.ActiveCombatCondition> targetConditions,
             String targetName,
             java.util.List<ConditionApplication> applications,
-            DamageResult dmgResult) {
-        if (applications == null || applications.isEmpty()) {
-            return;
-        }
-        if (dmgResult == null || (dmgResult.actualHpDamage() == 0 && dmgResult.actualSpDamage() == 0)) {
+            DamageResult dmgResult,
+            int targetCurrentSp) {
+        if (applications == null || applications.isEmpty() || dmgResult == null) {
             return;
         }
 
-        // SPで受け止め切った一撃か（現在SPではなく DamageResult で判定する）
-        boolean spBlocked = dmgResult.actualSpDamage() > 0 && dmgResult.actualHpDamage() == 0;
+        // SP防壁判定：HPダメージが0 かつ（SPでダメージを受け止めた または ダメージ0だが現在SPが1以上残っている）
+        boolean spBlocked = (dmgResult.actualHpDamage() == 0)
+                && (dmgResult.actualSpDamage() > 0 || targetCurrentSp > 0);
 
         for (ConditionApplication app : applications) {
             int r = random.nextInt(100) + 1; // 1-100
@@ -1920,13 +2260,14 @@ public class BattleManager {
 
     /**
      * 戦闘状態を対象リストに付与する共通メソッド。
+     * intensity <= 0 の場合は定義側の defaultIntensity で補完し、
      * CombatConditionData の stackRule に従って重複時の挙動を分岐する。
      *
      * <ul>
-     * <li>ACCUMULATE : 強度を合算し、ターンは新しい値で上書きする（dot向け）</li>
+     * <li>ACCUMULATE : 実効強度を合算し、ターンは新しい値で上書きする（dot・再生向け）</li>
      * <li>MAX_ONLY : 複数インスタンスをそのまま保持する（判定時に最大強度を参照）</li>
-     * <li>EXTEND : ターンを加算して延長する</li>
-     * <li>REFRESH : ターンの大きい方を採用する（デフォルト）</li>
+     * <li>EXTEND : ターンを加算して延長し、強度は大きい方を採用する</li>
+     * <li>REFRESH : 残りターンと実効強度のそれぞれ大きい方を採用する（デフォルト）</li>
      * </ul>
      */
     private void applyCondition(
@@ -1934,15 +2275,19 @@ public class BattleManager {
             String conditionId, int intensity, int duration) {
 
         CombatConditionData def = CombatConditionRegistry.getConditionById(conditionId);
+        if (intensity <= 0 && def != null) {
+            intensity = def.getDefaultIntensity();
+        }
         String rule = (def != null && def.getStackRule() != null) ? def.getStackRule() : "REFRESH";
 
         switch (rule) {
             case "ACCUMULATE": {
-                // 既存のインスタンスを探して強度を合算、ターンは新しい値で上書き
+                // 既存のインスタンスを探して実効強度を合算、ターンは新しい値で上書き
                 java.util.Optional<BattleState.ActiveCombatCondition> existing = conditions.stream()
                         .filter(c -> c.getConditionId().equals(conditionId)).findFirst();
                 if (existing.isPresent()) {
-                    existing.get().setIntensity(existing.get().getIntensity() + intensity);
+                    int currentEff = getEffectiveIntensity(existing.get(), def);
+                    existing.get().setIntensity(currentEff + intensity);
                     existing.get().setDuration(duration);
                 } else {
                     conditions.add(new BattleState.ActiveCombatCondition(conditionId, duration, intensity));
@@ -1955,27 +2300,44 @@ public class BattleManager {
                 break;
             }
             case "EXTEND": {
-                // ターンを加算して延長
+                // ターンを加算して延長、強度は大きい方を採用
                 java.util.Optional<BattleState.ActiveCombatCondition> existing = conditions.stream()
                         .filter(c -> c.getConditionId().equals(conditionId)).findFirst();
                 if (existing.isPresent()) {
-                    existing.get().setDuration(existing.get().getDuration() + duration);
+                    if (existing.get().getDuration() == -1 || duration == -1) {
+                        existing.get().setDuration(-1);
+                    } else {
+                        existing.get().setDuration(existing.get().getDuration() + duration);
+                    }
+                    int currentEff = getEffectiveIntensity(existing.get(), def);
+                    existing.get().setIntensity(Math.max(currentEff, intensity));
                 } else {
                     conditions.add(new BattleState.ActiveCombatCondition(conditionId, duration, intensity));
                 }
                 break;
             }
-            default: // "REFRESH": ターンの大きい方を採用
+            default: { // "REFRESH": 残りターンと実効強度のそれぞれ大きい方を採用
                 java.util.Optional<BattleState.ActiveCombatCondition> existing = conditions.stream()
                         .filter(c -> c.getConditionId().equals(conditionId)).findFirst();
                 if (existing.isPresent()) {
-                    if (duration > existing.get().getDuration()) {
-                        existing.get().setDuration(duration);
+                    if (existing.get().getDuration() == -1 || duration == -1) {
+                        existing.get().setDuration(-1);
+                    } else {
+                        existing.get().setDuration(Math.max(existing.get().getDuration(), duration));
                     }
+                    int currentEff = getEffectiveIntensity(existing.get(), def);
+                    existing.get().setIntensity(Math.max(currentEff, intensity));
                 } else {
                     conditions.add(new BattleState.ActiveCombatCondition(conditionId, duration, intensity));
                 }
                 break;
+            }
+        }
+
+        // プレイヤーに行動不可（preventAction）の状態が付与された時点でスタンスを「なし」にリセット
+        if (state != null && conditions == state.getPlayerConditions()
+                && def != null && def.getModifiers() != null && def.getModifiers().isPreventAction()) {
+            state.setCurrentPlayerStance("なし");
         }
     }
 
@@ -2019,6 +2381,21 @@ public class BattleManager {
     }
 
     /**
+     * ScalingData に基づいて敵のステータススケーリング値を計算する（一時ステータス補正込み）。
+     */
+    private int calculateScalingForEnemy(ScalingData scalingData, EnemyData enemy) {
+        if (scalingData == null || enemy == null)
+            return 0;
+        int total = scalingData.getBase();
+        if (scalingData.getScalings() != null) {
+            for (java.util.Map.Entry<String, Double> entry : scalingData.getScalings().entrySet()) {
+                total += (int) (getEnemyCombatStat(enemy, entry.getKey()) * entry.getValue());
+            }
+        }
+        return Math.max(0, total);
+    }
+
+    /**
      * プレイヤーの付与されている CombatCondition からイニシアチブボーナスを合算する。
      */
     private int calcConditionInitiativeBonusForPlayer(java.util.List<BattleState.ActiveCombatCondition> conditions) {
@@ -2049,7 +2426,7 @@ public class BattleManager {
             if (data != null && data.getModifiers() != null) {
                 ScalingData scaling = data.getModifiers().getInitiativeScaling();
                 if (scaling != null) {
-                    bonus += scaling.calculate(enemy);
+                    bonus += calculateScalingForEnemy(scaling, enemy);
                 }
             }
         }
