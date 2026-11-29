@@ -263,24 +263,20 @@ public class BattleManager {
                             battleEnded = true;
                             continue;
                         }
-                        if (enemy.getHp() <= 0) {
-                            ui.print("【勝利】" + enemy.getName() + "を討ち取った！");
-                            lastResult = BattleResult.VICTORY;
+                        if (checkBattleEnd(enemy)) {
                             battleEnded = true;
                             continue;
                         }
                         // 敵のターン
                         processEnemyTurn(enemy);
-                        if (player.getHp() <= 0) {
-                            lastResult = BattleResult.DEFEAT;
+                        if (checkBattleEnd(enemy)) {
                             battleEnded = true;
                             continue;
                         }
                     } else {
                         // 敵先行
                         processEnemyTurn(enemy);
-                        if (player.getHp() <= 0) {
-                            lastResult = BattleResult.DEFEAT;
+                        if (checkBattleEnd(enemy)) {
                             battleEnded = true;
                             continue;
                         }
@@ -292,9 +288,7 @@ public class BattleManager {
                             battleEnded = true;
                             continue;
                         }
-                        if (enemy.getHp() <= 0) {
-                            ui.print("【勝利】" + enemy.getName() + "を討ち取った！");
-                            lastResult = BattleResult.VICTORY;
+                        if (checkBattleEnd(enemy)) {
                             battleEnded = true;
                             continue;
                         }
@@ -318,14 +312,7 @@ public class BattleManager {
                     updateConditionsForTarget(state.getEnemyConditions(), null, state.getCurrentEnemy());
 
                     // 継続ダメージ等によるHP0判定
-                    if (player.getCurrentHP() <= 0) {
-                        lastResult = BattleResult.DEFEAT;
-                        battleEnded = true;
-                        continue;
-                    }
-                    if (state.getCurrentEnemy().getHp() <= 0) {
-                        ui.print("【勝利】" + state.getCurrentEnemy().getName() + "を討ち取った！");
-                        lastResult = BattleResult.VICTORY;
+                    if (checkBattleEnd(enemy)) {
                         battleEnded = true;
                         continue;
                     }
@@ -349,6 +336,23 @@ public class BattleManager {
             }
         }
         return lastResult;
+    }
+
+    /**
+     * プレイヤーまたは敵のHPが0以下になったかを判定し、決着していれば lastResult の設定と勝利ログ出力を行って true を返す。
+     * 万が一の相打ち時にHP0のまま探索へ進まないよう、プレイヤーの敗北判定を優先する。
+     */
+    private boolean checkBattleEnd(EnemyData enemy) {
+        if (player.getHp() <= 0) {
+            lastResult = BattleResult.DEFEAT;
+            return true;
+        }
+        if (enemy.getHp() <= 0) {
+            ui.print("【勝利】" + enemy.getName() + "を討ち取った！");
+            lastResult = BattleResult.VICTORY;
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -498,11 +502,12 @@ public class BattleManager {
                     executeEnemyOpportunityAttack(player);
                 }
             }
-            // プレイヤーが死んでいなければ後退する
-            if (player.getHp() > 0) {
-                state.setDistance(Math.min(4, state.getDistance() + moveAmount));
-                ui.print("　プレイヤーは後退した。（現在距離: " + state.getDistance() + "）");
+            // 機会攻撃でHPが0以下になった場合は即座に手番を中断する
+            if (player.getHp() <= 0) {
+                return false;
             }
+            state.setDistance(Math.min(4, state.getDistance() + moveAmount));
+            ui.print("　プレイヤーは後退した。（現在距離: " + state.getDistance() + "）");
         }
 
         // [3] アクション（腕）の解決：確定した距離に基づく判定
@@ -1086,10 +1091,11 @@ public class BattleManager {
                         ui.print("　" + pName + " は " + enemy.getName() + " が離れる隙を見逃さなかった！（警戒心による機会攻撃）");
                         executePlayerOpportunityAttack(enemy);
                     }
-                    if (enemy.getHp() > 0) {
-                        state.setDistance(state.getDistance() + 1);
-                        ui.print("　" + enemy.getName() + " はじりじりと後退して距離を取った。（現在距離: " + state.getDistance() + "）");
+                    if (enemy.getHp() <= 0) {
+                        return;
                     }
+                    state.setDistance(state.getDistance() + 1);
+                    ui.print("　" + enemy.getName() + " はじりじりと後退して距離を取った。（現在距離: " + state.getDistance() + "）");
                 }
             } else if ("midrange".equalsIgnoreCase(enemy.getAiType())) {
                 // Midrange: 距離2を維持しようとする
@@ -1106,10 +1112,11 @@ public class BattleManager {
                         ui.print("　［機会攻撃］" + pName + "は離脱の隙を見逃さなかった！");
                         executePlayerOpportunityAttack(enemy);
                     }
-                    if (enemy.getHp() > 0) {
-                        state.setDistance(state.getDistance() + 1);
-                        ui.print("　" + enemy.getName() + " は後退して間合いを取った。（現在距離: " + state.getDistance() + "）");
+                    if (enemy.getHp() <= 0) {
+                        return;
                     }
+                    state.setDistance(state.getDistance() + 1);
+                    ui.print("　" + enemy.getName() + " は後退して間合いを取った。（現在距離: " + state.getDistance() + "）");
                 }
             } else if ("stationary".equalsIgnoreCase(enemy.getAiType())) {
                 // Stationary: 一切移動しない（固定砲台、壁、城門など）
