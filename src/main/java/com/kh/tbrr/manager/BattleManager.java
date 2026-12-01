@@ -217,6 +217,9 @@ public class BattleManager {
                         state.setCurrentPlayerStance("なし");
                     } else {
                         state.setCurrentPlayerStance(cmd.getStance() != null ? cmd.getStance() : "なし");
+                        if (isDefendCommand(cmd)) {
+                            state.setPlayerDefending(true);
+                        }
                     }
 
                     // プレイヤーの行動順ボーナスを計算
@@ -253,6 +256,10 @@ public class BattleManager {
 
                     ui.print("　［行動順判定: プレイヤー " + playerInitiative + pBonusStr + " vs 敵 " + enemyInitiative + eBonusStr
                             + "］（" + initMsg + "）");
+
+                    if (state.isPlayerDefending()) {
+                        printPlayerDefendingLog();
+                    }
 
                     if (playerGoesFirst) {
                         // プレイヤー先行
@@ -310,6 +317,10 @@ public class BattleManager {
                     updateConditionsForTarget(state.getPlayerConditions(), player, null);
                     // 敵の状態 → 敵がDOT対象
                     updateConditionsForTarget(state.getEnemyConditions(), null, state.getCurrentEnemy());
+
+                    // ターン終了時に防御状態を解除（DOT決着ターンを含め次ターンへ持ち越さない）
+                    state.setPlayerDefending(false);
+                    state.setEnemyDefending(false);
 
                     // 継続ダメージ等によるHP0判定
                     if (checkBattleEnd(enemy)) {
@@ -398,10 +409,24 @@ public class BattleManager {
         return baseAbility;
     }
 
-    private boolean processPlayerTurn(BattleCommand cmd, EnemyData enemy) {
-        // [0] ターン開始時に自身の防御状態を解除
-        state.setPlayerDefending(false);
+    /**
+     * 防御コマンド（技未選択かつアクションが「防御」）かどうかを判定する。
+     */
+    private boolean isDefendCommand(BattleCommand cmd) {
+        return cmd != null
+                && (cmd.getSpecial() == null || "なし".equals(cmd.getSpecial()))
+                && "防御".equals(cmd.getAction());
+    }
 
+    /**
+     * 防御姿勢に入った旨のログを出力する（キャラ名未設定時は「プレイヤー」）。
+     */
+    private void printPlayerDefendingLog() {
+        String pName = (player.getName() != null && !player.getName().isEmpty()) ? player.getName() : "プレイヤー";
+        ui.print("　" + pName + "は身を固めている。（防御姿勢）");
+    }
+
+    private boolean processPlayerTurn(BattleCommand cmd, EnemyData enemy) {
         // --- preventAction チェック（プレイヤー）---
         String preventActionCondName = getPreventActionConditionName(state.getPlayerConditions());
         if (preventActionCondName != null) {
@@ -448,6 +473,12 @@ public class BattleManager {
             if (stanceData.getOverrideAbilityId() != null && !stanceData.getOverrideAbilityId().isEmpty()) {
                 abilityId = stanceData.getOverrideAbilityId();
             }
+        }
+
+        // ターン開始時に行動不可（睡眠等）で防御未有効だったが、敵の先攻攻撃等で起床して手番に到達した場合の有効化
+        if (isDefendCommand(cmd) && !state.isPlayerDefending()) {
+            state.setPlayerDefending(true);
+            printPlayerDefendingLog();
         }
 
         AbilityData ability = CombatDataLoader.getAbility(abilityId);
@@ -535,9 +566,7 @@ public class BattleManager {
             return true;
         }
 
-        if ("防御".equals(action)) {
-            state.setPlayerDefending(true);
-            ui.print("　プレイヤーは身を固めた。（防御姿勢）");
+        if (isDefendCommand(cmd)) {
             return false;
         }
 
@@ -1036,8 +1065,6 @@ public class BattleManager {
 
     // 敵のターン処理
     private void processEnemyTurn(EnemyData enemy) {
-        state.setEnemyDefending(false); // 敵ターン開始時に自身の防御状態を解除
-
         // --- preventAction チェック（敵）---
         String preventActionCondName = getPreventActionConditionName(state.getEnemyConditions());
         if (preventActionCondName != null) {
@@ -2341,10 +2368,14 @@ public class BattleManager {
             }
         }
 
-        // プレイヤーに行動不可（preventAction）の状態が付与された時点でスタンスを「なし」にリセット
-        if (state != null && conditions == state.getPlayerConditions()
-                && def != null && def.getModifiers() != null && def.getModifiers().isPreventAction()) {
-            state.setCurrentPlayerStance("なし");
+        // 行動不可（preventAction）の状態が付与された時点で防御状態を解除（プレイヤーはスタンスも「なし」にリセット）
+        if (state != null && def != null && def.getModifiers() != null && def.getModifiers().isPreventAction()) {
+            if (conditions == state.getPlayerConditions()) {
+                state.setCurrentPlayerStance("なし");
+                state.setPlayerDefending(false);
+            } else if (conditions == state.getEnemyConditions()) {
+                state.setEnemyDefending(false);
+            }
         }
     }
 
