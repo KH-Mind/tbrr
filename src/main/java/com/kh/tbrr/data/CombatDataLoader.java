@@ -25,9 +25,34 @@ public class CombatDataLoader {
         return baseRules;
     }
 
+    // アビリティデータのサブフォルダ（探索順）
+    private static final String[] ABILITY_FOLDERS = {
+            "common_abilities", // 通常・汎用アビリティ
+            "test_abilities"    // テスト用アビリティ
+    };
+
     public static AbilityData getAbility(String id) {
+        if (id == null || id.isEmpty()) {
+            return null;
+        }
         if (!abilities.containsKey(id)) {
-            AbilityData data = loadJson("/data/battle/abilities/" + id + ".json", AbilityData.class);
+            AbilityData data = null;
+            if (id.contains("/")) {
+                // "enemies/light_attack" のようにパス付きIDの場合は直指定で読み込む
+                data = loadJson("/data/battle/abilities/" + id + ".json", AbilityData.class);
+            } else {
+                // 1. サブフォルダ配列（ABILITY_FOLDERS）を順に探索
+                for (String folder : ABILITY_FOLDERS) {
+                    data = loadJson("/data/battle/abilities/" + folder + "/" + id + ".json", AbilityData.class);
+                    if (data != null) {
+                        break;
+                    }
+                }
+                // 2. 見つからなければ後方互換として直下を確認
+                if (data == null) {
+                    data = loadJson("/data/battle/abilities/" + id + ".json", AbilityData.class);
+                }
+            }
             if (data != null) {
                 abilities.put(id, data);
             }

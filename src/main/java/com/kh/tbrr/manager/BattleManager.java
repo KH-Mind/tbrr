@@ -648,10 +648,9 @@ public class BattleManager {
                 ui.print("＞" + pName + "の攻撃！［" + ability.getName() + "］［" + wName + "］");
             }
 
-            // --- 強制距離変更処理（forceDistanceTo）---
-            if (ability.getForceDistanceTo() != null) {
-                state.setDistance(ability.getForceDistanceTo());
-                ui.print("　→ 距離が " + state.getDistance() + " になった！");
+            // --- 強制距離変更処理（check == null の移動専用技：距離変更 → SP回復 → 自己状態付与の順）---
+            if (ability.getCheck() == null && ability.getForceDistanceTo() != null) {
+                applyPlayerForceDistance(ability.getForceDistanceTo(), true);
             }
 
             // --- SP増加処理（checkを持たないSPバフ系アビリティはここで終了）---
@@ -767,21 +766,26 @@ public class BattleManager {
                             enemy, totalDamage, attackTags, isCritical, critMult, "", diceMsg);
                 }
 
+                // --- アビリティによる強制距離変更（原則：ダメージ → 距離変更 → 状態異常付与）---
+                // 耐性で無効・吸収された場合（dmgResult == null）は forceDistanceOnMiss == true の技のみ適用
+                if (ability.getForceDistanceTo() != null
+                        && (dmgResult != null || Boolean.TRUE.equals(ability.getForceDistanceOnMiss()))) {
+                    applyPlayerForceDistance(ability.getForceDistanceTo(), false);
+                }
+
                 // 状態異常付与パイプライン
                 applyAbilityConditionsToEnemy(enemy, ability, dmgResult);
-
-                // --- アビリティによる強制距離変更（ノックバック等）---
-                if (ability.getForceDistanceTo() != null) {
-                    int forced = Math.max(0, Math.min(4, ability.getForceDistanceTo()));
-                    state.setDistance(forced);
-                    ui.print("　→ 吹き飛ばし！ 距離が " + forced + " に変化した。");
-                }
 
             } else {
                 ui.print("　→ 攻撃はかわされた！");
                 // サブウィンドウのログに要約を追記
                 if (ui instanceof JavaFXUI) {
                     ((JavaFXUI) ui).appendBattleLog("攻撃がかわされた！");
+                }
+
+                // 攻撃回避時でも forceDistanceOnMiss == true なら指定距離へ移動する
+                if (ability.getForceDistanceTo() != null && Boolean.TRUE.equals(ability.getForceDistanceOnMiss())) {
+                    applyPlayerForceDistance(ability.getForceDistanceTo(), false);
                 }
             }
 
@@ -793,6 +797,30 @@ public class BattleManager {
             }
         }
         return false;
+    }
+
+    /**
+     * プレイヤー側アビリティの forceDistanceTo による強制距離変更を適用する。
+     * <ul>
+     * <li>対象距離を 0〜4 にクランプする。</li>
+     * <li>現在距離と変化がない場合は距離変更およびログ出力をスキップする。</li>
+     * <li>移動専用技（check == null）と攻撃技（check != null）でログ形式を分岐する。</li>
+     * </ul>
+     */
+    private void applyPlayerForceDistance(int targetDistance, boolean isSelfMoveOnly) {
+        int oldDistance = state.getDistance();
+        int forced = Math.max(0, Math.min(4, targetDistance));
+        if (forced == oldDistance) {
+            return;
+        }
+        state.setDistance(forced);
+        if (isSelfMoveOnly) {
+            ui.print("　→ 距離が " + forced + " になった！");
+        } else if (forced < oldDistance) {
+            ui.print("　→ 急接近！ 距離が " + forced + " に変化した。");
+        } else {
+            ui.print("　→ 吹き飛ばし！ 距離が " + forced + " に変化した。");
+        }
     }
 
     /**

@@ -46,9 +46,14 @@ public class AbilityData {
     public List<String> getDescription() { return description; }
     public java.util.Map<String, com.kh.tbrr.data.models.CombatConditionModifiers> getCombatConditionModifiers() { return combatConditionModifiers; }
 
-    /** 命中時に距離をこの値に強制上書きする（null なら何もしない）。
-     *  例: 稲妻の衝撃が命中したら強制的に距離2にする → 2 を指定。 */
+    /** 強制的に戦闘距離をこの値（0〜4）へ変更する（null なら何もしない）。
+     *  - check == null の移動専用技（跳躍・テレポート・戦術的撤退等）：アクション成立時に適用。
+     *  - check != null の攻撃技：既定では命中かつ無効・吸収されなかった場合のみ適用。
+     *    forceDistanceOnMiss が true の場合は回避・無効・吸収時でも適用する。 */
     private Integer forceDistanceTo;
+    /** true の場合、check != null の攻撃技で攻撃が外れた（かわされた）場合や
+     *  属性耐性で無効・吸収された場合でも forceDistanceTo へ移動する（省略時・null は false 扱い）。 */
+    private Boolean forceDistanceOnMiss;
     private Boolean inheritWeapon;
 
     public Boolean getInheritWeapon() { return inheritWeapon; }
@@ -61,6 +66,7 @@ public class AbilityData {
     }
 
     public Integer getForceDistanceTo() { return forceDistanceTo; }
+    public Boolean getForceDistanceOnMiss() { return forceDistanceOnMiss; }
     
     // --- 追加: 二刀流および武器自動持ち替えのフラグ ---
     private Boolean triggerOffHandAttack;
