@@ -2,7 +2,6 @@ package com.kh.tbrr.data;
 
 import com.kh.tbrr.data.models.*;
 
-
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -28,7 +27,8 @@ public class CombatDataLoader {
     // アビリティデータのサブフォルダ（探索順）
     private static final String[] ABILITY_FOLDERS = {
             "common_abilities", // 通常・汎用アビリティ
-            "test_abilities"    // テスト用アビリティ
+            "common_magic", // 通常・汎用アビリティ
+            "test_abilities" // テスト用アビリティ
     };
 
     public static AbilityData getAbility(String id) {
@@ -77,11 +77,13 @@ public class CombatDataLoader {
      * UIの名前からの逆引き用。
      */
     public static void loadAllStances() {
-        if (stancesLoaded) return;
+        if (stancesLoaded)
+            return;
         try {
             java.io.InputStream is = CombatDataLoader.class.getResourceAsStream("/data/battle/stances/stance_list.txt");
             if (is != null) {
-                try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8))) {
+                try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8))) {
                     String line;
                     while ((line = reader.readLine()) != null) {
                         String id = line.replace(".json", "").trim();
@@ -103,7 +105,8 @@ public class CombatDataLoader {
      * 表示名からロード済みのスタンスデータを検索して返す。
      */
     public static StanceData getStanceByName(String name) {
-        if (name == null || name.isEmpty() || "なし".equals(name)) return null;
+        if (name == null || name.isEmpty() || "なし".equals(name))
+            return null;
         for (StanceData data : stances.values()) {
             if (name.equals(data.getName())) {
                 return data;
@@ -124,7 +127,8 @@ public class CombatDataLoader {
      * battle開始時に1度だけ呼ばれる想定（二重読み込み防止済み）。
      */
     public static void loadAllTraits() {
-        if (traitsLoaded) return;
+        if (traitsLoaded)
+            return;
         loadTraitsFromFile("/data/battle/traits/basic_traits.json");
         loadTraitsFromFile("/data/battle/traits/class_traits.json");
         loadTraitsFromFile("/data/battle/traits/systemic_traits.json");
