@@ -28,6 +28,7 @@ public class CombatDataLoader {
     private static final String[] ABILITY_FOLDERS = {
             "common_abilities", // 通常・汎用アビリティ
             "common_magic", // 通常・汎用アビリティ
+            "upgradable_magic", // アップグレード対応魔法
             "test_abilities" // テスト用アビリティ
     };
 
