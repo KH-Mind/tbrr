@@ -34,6 +34,7 @@ import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.text.Font;
@@ -42,6 +43,7 @@ import javafx.util.Duration;
 
 import javafx.scene.control.ComboBox;
 import com.kh.tbrr.data.models.BattleCommand;
+import com.kh.tbrr.data.models.BattleMove;
 
 /**
  * JavaFX版UI実装（1600x900、Enterキー対応、立ち絵エリア追加）
@@ -579,22 +581,30 @@ public class JavaFXUI implements GameUI {
 	private VBox createBattleCommandArea() {
 		VBox container = new VBox(5);
 		container.setPadding(new Insets(10));
+		container.setPrefWidth(804);
+		container.setMaxWidth(804);
 		container.setStyle("-fx-background-color: #2b2b2b; -fx-border-color: #555; -fx-border-width: 1px;");
 		container.setVisible(false);
 		container.setManaged(false);
 
-		HBox controlRow = new HBox(15);
+		HBox controlRow = new HBox(10);
 		controlRow.setAlignment(Pos.CENTER_LEFT);
 
 		moveComboBox = new ComboBox<>();
-		moveComboBox.getItems().addAll("前進", "停止", "後退");
-		moveComboBox.setValue("停止");
+		moveComboBox.setPrefWidth(105);
+		moveComboBox.setMinWidth(Region.USE_PREF_SIZE);
+		moveComboBox.getItems().addAll(BattleMove.labels());
+		moveComboBox.setValue(BattleMove.STOP.getLabel());
 
 		actionComboBox = new ComboBox<>();
+		actionComboBox.setPrefWidth(95);
+		actionComboBox.setMinWidth(Region.USE_PREF_SIZE);
 		actionComboBox.getItems().addAll("攻撃", "全力移動", "防御", "逃げる");
 		actionComboBox.setValue("攻撃");
 
 		stanceComboBox = new ComboBox<>();
+		stanceComboBox.setPrefWidth(120);
+		stanceComboBox.setMinWidth(Region.USE_PREF_SIZE);
 		stanceComboBox.getItems().addAll("なし");
 		stanceComboBox.setValue("なし");
 		stanceComboBox.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, newVal) -> {
@@ -604,7 +614,8 @@ public class JavaFXUI implements GameUI {
 		});
 
 		specialComboBox = new ComboBox<>();
-		specialComboBox.setPrefWidth(120); // 長い技名が見切れないように幅を広げる
+		specialComboBox.setPrefWidth(150); // 長い技名が見切れないように幅を広げる
+		specialComboBox.setMinWidth(Region.USE_PREF_SIZE);
 		specialComboBox.getItems().add("なし");
 		specialComboBox.setValue("なし");
 		specialComboBox.setOnAction(e -> {
@@ -616,8 +627,9 @@ public class JavaFXUI implements GameUI {
 			}
 		});
 
-		executeTurnButton = new Button("ターンの決定");
+		executeTurnButton = new Button("決定");
 		executeTurnButton.setFont(Font.font("MS Gothic", 14));
+		executeTurnButton.setMinWidth(Region.USE_PREF_SIZE);
 		executeTurnButton.setOnAction(e -> {
 			if (battleCommandLatch != null) {
 				BattleCommand cmd = new BattleCommand(
@@ -631,21 +643,26 @@ public class JavaFXUI implements GameUI {
 		});
 
 		controlRow.getChildren().addAll(
-				new Label("ムーブ:"), moveComboBox,
-				new Label("アクション:"), actionComboBox,
-				new Label("スタンス:"), stanceComboBox,
-				new Label("技:"), specialComboBox,
+				createLabeledControl("ムーブ:", moveComboBox),
+				createLabeledControl("アクション:", actionComboBox),
+				createLabeledControl("スタンス:", stanceComboBox),
+				createLabeledControl("技:", specialComboBox),
 				executeTurnButton);
-
-		// ラベルの文字色を白に設定
-		for (javafx.scene.Node node : controlRow.getChildren()) {
-			if (node instanceof Label) {
-				node.setStyle("-fx-text-fill: white;");
-			}
-		}
 
 		container.getChildren().add(controlRow);
 		return container;
+	}
+
+	/**
+	 * 戦闘コマンド行用の「白文字ラベル＋コントロール」小グループを作成する
+	 */
+	private HBox createLabeledControl(String labelText, javafx.scene.Node control) {
+		Label label = new Label(labelText);
+		label.setStyle("-fx-text-fill: white;");
+		label.setMinWidth(Region.USE_PREF_SIZE);
+		HBox group = new HBox(4, label, control);
+		group.setAlignment(Pos.CENTER_LEFT);
+		return group;
 	}
 
 	/**
@@ -677,7 +694,7 @@ public class JavaFXUI implements GameUI {
 						}
 					}
 
-					moveComboBox.setValue("停止");
+					moveComboBox.setValue(BattleMove.STOP.getLabel());
 					actionComboBox.setValue("攻撃");
 					stanceComboBox.setValue("なし");
 					specialComboBox.setValue("なし");

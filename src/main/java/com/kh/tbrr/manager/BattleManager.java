@@ -263,7 +263,6 @@ public class BattleManager {
 
                     if (playerGoesFirst) {
                         // プレイヤー先行
-                        ui.print("＞プレイヤーの行動: " + cmd.toString());
                         boolean escapeSuccess = processPlayerTurn(cmd, enemy);
                         if (escapeSuccess) {
                             lastResult = BattleResult.FLED;
@@ -288,7 +287,6 @@ public class BattleManager {
                             continue;
                         }
                         // プレイヤーのターン
-                        ui.print("＞プレイヤーの行動: " + cmd.toString());
                         boolean escapeSuccess = processPlayerTurn(cmd, enemy);
                         if (escapeSuccess) {
                             lastResult = BattleResult.FLED;
@@ -426,7 +424,91 @@ public class BattleManager {
         ui.print("　" + pName + "は身を固めている。（防御姿勢）");
     }
 
+    /**
+     * アクション解決フェーズでアビリティ（通常攻撃または技）を実行するコマンドかどうかを判定する。
+     * 移動専用技ターン時の通常ムーブスキップ判定と [3] アクション解決で共通使用する。
+     */
+    private boolean isExecutingActionAbility(BattleCommand cmd) {
+        if (cmd == null) {
+            return false;
+        }
+        String action = cmd.getAction();
+        if ("逃げる".equals(action) || "全力移動".equals(action) || isDefendCommand(cmd)) {
+            return false;
+        }
+        return "攻撃".equals(action) || (cmd.getSpecial() != null && !"なし".equals(cmd.getSpecial()));
+    }
+
+    /**
+     * 移動専用技（check == null かつ forceDistanceTo != null）を実行するターンで、
+     * 通常ムーブをスキップすべきかどうかを判定する。
+     */
+    private boolean shouldSkipNormalMoveForMovementAbility(BattleCommand cmd, AbilityData ability) {
+        return isExecutingActionAbility(cmd)
+                && ability != null
+                && ability.getCheck() == null
+                && ability.getForceDistanceTo() != null;
+    }
+
+    /**
+     * コマンド（技名・スタンスの上書き）から、このターン使用するアビリティIDを副作用なしで解決する。
+     */
+    private String resolvePlayerAbilityId(BattleCommand cmd, StanceData stanceData) {
+        String abilityId = "basic_attack";
+        if (cmd.getSpecial() != null && !cmd.getSpecial().equals("なし")) {
+            if (player.getEffectiveAbilities() != null) {
+                for (String id : player.getEffectiveAbilities()) {
+                    AbilityData data = CombatDataLoader.getAbility(id);
+                    // アップグレード版がある場合は解決してから名前を比較する
+                    data = resolveAbilityUpgradeStatic(data, player);
+                    if (data != null && data.getName().equals(cmd.getSpecial())) {
+                        abilityId = data.getId();
+                        break;
+                    }
+                }
+            }
+        }
+        if (stanceData != null && stanceData.getOverrideAbilityId() != null
+                && !stanceData.getOverrideAbilityId().isEmpty()) {
+            abilityId = stanceData.getOverrideAbilityId();
+        }
+        return abilityId;
+    }
+
+    /**
+     * 距離0から離脱するプレイヤーに対する敵の機会攻撃（VIGILANCE）を判定・実行する。
+     *
+     * @return 手番継続可否（true = 継続、false = 機会攻撃によりプレイヤーHPが0以下になり中断）
+     */
+    private boolean checkAndExecuteEnemyOpportunityAttack(EnemyData enemy) {
+        boolean enemyCanOpportunityAttack = enemy != null
+                && enemy.getHp() > 0
+                && getPreventActionConditionName(state.getEnemyConditions()) == null
+                && getActiveEnemyTraits().stream()
+                        .anyMatch(t -> t != null && "SYSTEMIC".equals(t.getType())
+                                && "VIGILANCE".equals(t.getSystemicEffect()));
+        if (enemyCanOpportunityAttack) {
+            ui.print("　［機会攻撃］" + enemy.getName() + "は離脱の隙を見逃さなかった！");
+            executeEnemyOpportunityAttack(player);
+        }
+        return player.getHp() > 0;
+    }
+
     private boolean processPlayerTurn(BattleCommand cmd, EnemyData enemy) {
+        // --- 行動宣言ログ出力（副作用なしのアビリティ解決 → 実移動方向算出 → 宣言ログ出力）---
+        String stanceName = cmd.getStance();
+        StanceData stanceData = CombatDataLoader.getStanceByName(stanceName);
+        String abilityId = resolvePlayerAbilityId(cmd, stanceData);
+        AbilityData ability = CombatDataLoader.getAbility(abilityId);
+
+        BattleMove battleMove = BattleMove.fromLabel(cmd.getMove());
+        int moveAmount = "全力移動".equals(cmd.getAction()) ? 2 : 1;
+        boolean skipNormalMove = shouldSkipNormalMoveForMovementAbility(cmd, ability);
+        String resolvedMoveLabel = skipNormalMove
+                ? BattleMove.STOP.getLabel()
+                : battleMove.resolveDirectionLabel(state.getDistance(), moveAmount);
+        ui.print("＞プレイヤーの行動: " + cmd.formatWithResolvedMove(resolvedMoveLabel));
+
         // --- preventAction チェック（プレイヤー）---
         String preventActionCondName = getPreventActionConditionName(state.getPlayerConditions());
         if (preventActionCondName != null) {
@@ -441,37 +523,13 @@ public class BattleManager {
 
         CombatBaseRules baseRules = CombatDataLoader.getBaseRules();
 
-        // [1] スタンス（頭）と技（特殊）の適用：アビリティの決定
-        String abilityId = "basic_attack"; // デフォルト
-
-        // 技(special)が指定されていた場合、そちらを優先する（"なし"以外）
-        if (cmd.getSpecial() != null && !cmd.getSpecial().equals("なし")) {
-            if (player.getEffectiveAbilities() != null) {
-                for (String id : player.getEffectiveAbilities()) {
-                    AbilityData data = CombatDataLoader.getAbility(id);
-                    // アップグレード版がある場合は解決してから名前を比較する
-                    data = resolveAbilityUpgradeStatic(data, player);
-                    if (data != null && data.getName().equals(cmd.getSpecial())) {
-                        abilityId = data.getId();
-                        break;
-                    }
-                }
-            }
-        }
-
-        // 画面(UI)から送信される「日本語名称」を内部IDへ変換
-        String stanceName = cmd.getStance();
-        StanceData stanceData = CombatDataLoader.getStanceByName(stanceName);
-
+        // [1] スタンス（頭）の適用：AP消費とメッセージ出力（アビリティ解決は冒頭で実施済み）
         if (stanceData != null) {
             if (stanceData.getApCost() > 0) {
                 player.modifyAp(-stanceData.getApCost());
             }
             if (stanceData.getMessage() != null && !stanceData.getMessage().isEmpty()) {
                 ui.print(stanceData.getMessage());
-            }
-            if (stanceData.getOverrideAbilityId() != null && !stanceData.getOverrideAbilityId().isEmpty()) {
-                abilityId = stanceData.getOverrideAbilityId();
             }
         }
 
@@ -481,7 +539,6 @@ public class BattleManager {
             printPlayerDefendingLog();
         }
 
-        AbilityData ability = CombatDataLoader.getAbility(abilityId);
         if (ability == null) {
             ui.print("【エラー】アビリティデータが見つかりません: " + abilityId);
             return false;
@@ -495,50 +552,43 @@ public class BattleManager {
         }
 
         // [2] ムーブ（足）の解決：距離の確定
-        String move = cmd.getMove();
-        int moveAmount = 1;
-        if ("全力移動".equals(cmd.getAction())) {
-            moveAmount = 2; // 全力移動なら2マス動く
-        }
-
-        // --- preventMovement チェック（プレイヤー）---
-        if (!"停止".equals(move)) {
-            String preventMoveCondName = getPreventMovementConditionName(state.getPlayerConditions());
-            if (preventMoveCondName != null) {
-                ui.print("　［" + preventMoveCondName + "］足が動かず、移動できない！");
-                move = "停止";
-            }
-        }
-
-        // --- movement_hindrance チェック（プレイヤー）---
+        // 移動阻害強度は後続の「逃げる」判定でも参照するため、スキップや delta==0 に関わらず取得する
         int movHindrance = getMaxConditionIntensity(state.getPlayerConditions(), "movement_hindrance");
-        if (movHindrance > 0 && !"停止".equals(move)) {
-            if (random.nextInt(100) + 1 <= movHindrance) {
-                ui.print("　［移動阻害］足を取られ、移動できなかった！");
-                move = "停止"; // 前進・後退処理ブロックをスキップ
-            }
-        }
+        if (!skipNormalMove) {
+            int currentDistance = state.getDistance();
+            int newDistance = battleMove.calculateNewDistance(currentDistance, moveAmount);
+            int delta = newDistance - currentDistance;
 
-        if ("前進".equals(move)) {
-            state.setDistance(Math.max(0, state.getDistance() - moveAmount));
-            ui.print("　プレイヤーは前進した。（現在距離: " + state.getDistance() + "）");
-        } else if ("後退".equals(move)) {
-            if (state.getDistance() == 0) {
-                boolean enemyHasVigilance = getPreventActionConditionName(state.getEnemyConditions()) == null
-                        && getActiveEnemyTraits().stream()
-                                .anyMatch(t -> t != null && "SYSTEMIC".equals(t.getType())
-                                        && "VIGILANCE".equals(t.getSystemicEffect()));
-                if (enemyHasVigilance) {
-                    ui.print("　［機会攻撃］" + enemy.getName() + "は離脱の隙を見逃さなかった！");
-                    executeEnemyOpportunityAttack(player);
+            if (delta != 0) {
+                boolean blocked = false;
+                // --- preventMovement チェック（プレイヤー）---
+                String preventMoveCondName = getPreventMovementConditionName(state.getPlayerConditions());
+                if (preventMoveCondName != null) {
+                    ui.print("　［" + preventMoveCondName + "］足が動かず、移動できない！");
+                    blocked = true;
+                }
+
+                // --- movement_hindrance チェック（プレイヤー）---
+                if (!blocked && movHindrance > 0) {
+                    if (random.nextInt(100) + 1 <= movHindrance) {
+                        ui.print("　［移動阻害］足を取られ、移動できなかった！");
+                        blocked = true;
+                    }
+                }
+
+                if (!blocked) {
+                    if (delta < 0) {
+                        state.setDistance(newDistance);
+                        ui.print("　プレイヤーは前進した。（現在距離: " + state.getDistance() + "）");
+                    } else {
+                        if (currentDistance == 0 && !checkAndExecuteEnemyOpportunityAttack(enemy)) {
+                            return false;
+                        }
+                        state.setDistance(newDistance);
+                        ui.print("　プレイヤーは後退した。（現在距離: " + state.getDistance() + "）");
+                    }
                 }
             }
-            // 機会攻撃でHPが0以下になった場合は即座に手番を中断する
-            if (player.getHp() <= 0) {
-                return false;
-            }
-            state.setDistance(Math.min(4, state.getDistance() + moveAmount));
-            ui.print("　プレイヤーは後退した。（現在距離: " + state.getDistance() + "）");
         }
 
         // [3] アクション（腕）の解決：確定した距離に基づく判定
@@ -575,7 +625,7 @@ public class BattleManager {
             return false;
         }
 
-        if ("攻撃".equals(action) || (cmd.getSpecial() != null && !cmd.getSpecial().equals("なし"))) {
+        if (isExecutingActionAbility(cmd)) {
             // --- action_hindrance チェック（プレイヤー）---
             int actHindrance = getMaxConditionIntensity(state.getPlayerConditions(), "action_hindrance");
             if (actHindrance > 0) {
@@ -650,7 +700,9 @@ public class BattleManager {
 
             // --- 強制距離変更処理（check == null の移動専用技：距離変更 → SP回復 → 自己状態付与の順）---
             if (ability.getCheck() == null && ability.getForceDistanceTo() != null) {
-                applyPlayerForceDistance(ability.getForceDistanceTo(), true);
+                if (!applyPlayerForceDistance(ability.getForceDistanceTo(), enemy, ability)) {
+                    return false;
+                }
             }
 
             // --- SP増加処理（checkを持たないSPバフ系アビリティはここで終了）---
@@ -770,7 +822,9 @@ public class BattleManager {
                 // 耐性で無効・吸収された場合（dmgResult == null）は forceDistanceOnMiss == true の技のみ適用
                 if (ability.getForceDistanceTo() != null
                         && (dmgResult != null || Boolean.TRUE.equals(ability.getForceDistanceOnMiss()))) {
-                    applyPlayerForceDistance(ability.getForceDistanceTo(), false);
+                    if (!applyPlayerForceDistance(ability.getForceDistanceTo(), enemy, ability)) {
+                        return false;
+                    }
                 }
 
                 // 状態異常付与パイプライン
@@ -785,7 +839,9 @@ public class BattleManager {
 
                 // 攻撃回避時でも forceDistanceOnMiss == true なら指定距離へ移動する
                 if (ability.getForceDistanceTo() != null && Boolean.TRUE.equals(ability.getForceDistanceOnMiss())) {
-                    applyPlayerForceDistance(ability.getForceDistanceTo(), false);
+                    if (!applyPlayerForceDistance(ability.getForceDistanceTo(), enemy, ability)) {
+                        return false;
+                    }
                 }
             }
 
@@ -804,16 +860,26 @@ public class BattleManager {
      * <ul>
      * <li>対象距離を 0〜4 にクランプする。</li>
      * <li>現在距離と変化がない場合は距離変更およびログ出力をスキップする。</li>
+     * <li>距離 0 から 1 以上へ変化し、かつ triggerOpportunityAttack が true の場合は敵の機会攻撃を判定する。</li>
      * <li>移動専用技（check == null）と攻撃技（check != null）でログ形式を分岐する。</li>
      * </ul>
+     *
+     * @return 手番継続可否（true = 継続、false = 機会攻撃によりプレイヤーHPが0以下になり中断）
      */
-    private void applyPlayerForceDistance(int targetDistance, boolean isSelfMoveOnly) {
+    private boolean applyPlayerForceDistance(int targetDistance, EnemyData enemy, AbilityData ability) {
         int oldDistance = state.getDistance();
-        int forced = Math.max(0, Math.min(4, targetDistance));
+        int forced = Math.max(BattleMove.MIN_DISTANCE, Math.min(BattleMove.MAX_DISTANCE, targetDistance));
         if (forced == oldDistance) {
-            return;
+            return true;
+        }
+        if (oldDistance == 0 && forced > 0 && ability != null
+                && Boolean.TRUE.equals(ability.getTriggerOpportunityAttack())) {
+            if (!checkAndExecuteEnemyOpportunityAttack(enemy)) {
+                return false;
+            }
         }
         state.setDistance(forced);
+        boolean isSelfMoveOnly = (ability != null && ability.getCheck() == null);
         if (isSelfMoveOnly) {
             ui.print("　→ 距離が " + forced + " になった！");
         } else if (forced < oldDistance) {
@@ -821,6 +887,7 @@ public class BattleManager {
         } else {
             ui.print("　→ 吹き飛ばし！ 距離が " + forced + " に変化した。");
         }
+        return true;
     }
 
     /**

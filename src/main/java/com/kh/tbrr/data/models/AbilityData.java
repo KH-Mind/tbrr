@@ -75,6 +75,12 @@ public class AbilityData {
     private Boolean triggerAutoWeaponSwitch;
     public Boolean getTriggerAutoWeaponSwitch() { return triggerAutoWeaponSwitch; }
 
+    /** true の場合、このアビリティの強制距離変更（forceDistanceTo）で距離 0 から 1 以上へ離れた際に
+     *  敵の機会攻撃（VIGILANCE）を誘発する（省略時・null は false 扱い）。
+     *  ※「自分が離脱する技」専用であり、敵を吹き飛ばす技には設定しないこと。 */
+    private Boolean triggerOpportunityAttack;
+    public Boolean getTriggerOpportunityAttack() { return triggerOpportunityAttack; }
+
     // --- 追加: リスト式自動アップグレード用フィールド ---
     private Map<String, String> upgrades;
     private Boolean countAbilityAsLevel;

@@ -17,10 +17,18 @@ public class BattleCommand {
     public String getAction() { return action; }
     public String getStance() { return stance; }
     public String getSpecial() { return special; }
-    
+
+    /**
+     * 解決済みの実移動方向ラベルを用いて行動宣言ログ用の文字列を生成する。
+     */
+    public String formatWithResolvedMove(String resolvedMove) {
+        String moveLabel = (resolvedMove != null) ? resolvedMove : BattleMove.STOP.getLabel();
+        String spStr = (special != null && !special.equals("なし")) ? "［" + special + "］" : "なし";
+        return String.format("［ムーブ: %s | アクション: %s | スタンス: %s | 特殊: %s］", moveLabel, action, stance, spStr);
+    }
+
     @Override
     public String toString() {
-        String spStr = (special != null && !special.equals("なし")) ? "［" + special + "］" : "なし";
-        return String.format("［ムーブ: %s | アクション: %s | スタンス: %s | 特殊: %s］", move, action, stance, spStr);
+        return formatWithResolvedMove(move);
     }
 }
