@@ -591,13 +591,13 @@ public class JavaFXUI implements GameUI {
 		controlRow.setAlignment(Pos.CENTER_LEFT);
 
 		moveComboBox = new ComboBox<>();
-		moveComboBox.setPrefWidth(105);
+		moveComboBox.setPrefWidth(90);
 		moveComboBox.setMinWidth(Region.USE_PREF_SIZE);
 		moveComboBox.getItems().addAll(BattleMove.labels());
 		moveComboBox.setValue(BattleMove.STOP.getLabel());
 
 		actionComboBox = new ComboBox<>();
-		actionComboBox.setPrefWidth(95);
+		actionComboBox.setPrefWidth(90);
 		actionComboBox.setMinWidth(Region.USE_PREF_SIZE);
 		actionComboBox.getItems().addAll("攻撃", "全力移動", "防御", "逃げる");
 		actionComboBox.setValue("攻撃");
@@ -646,7 +646,7 @@ public class JavaFXUI implements GameUI {
 				createLabeledControl("ムーブ:", moveComboBox),
 				createLabeledControl("アクション:", actionComboBox),
 				createLabeledControl("スタンス:", stanceComboBox),
-				createLabeledControl("技:", specialComboBox),
+				createLabeledControl("アビリティ:", specialComboBox),
 				executeTurnButton);
 
 		container.getChildren().add(controlRow);
