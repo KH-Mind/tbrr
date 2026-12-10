@@ -648,7 +648,7 @@ public class BattleManager {
             int actualApCost = originalApCost;
             if (originalApCost > 0) {
                 int reduction = player.getApCostReductionFor(ability.getTags());
-                actualApCost = Math.max(1, originalApCost - reduction);
+                actualApCost = Math.max(0, originalApCost - reduction);
 
                 if (player.getAp() < actualApCost) {
                     String playerName = player.getName() != null ? player.getName() : "プレイヤー";
