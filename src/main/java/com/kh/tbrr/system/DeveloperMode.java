@@ -13,6 +13,8 @@ import com.kh.tbrr.core.GameState;
  */
 public class DeveloperMode {
 	private boolean debugVisible = true;
+	/** アビリティの1戦闘1回制限を無効化するか（判定は enabled && unlimitedAbilities） */
+	private boolean unlimitedAbilities = true;
 	private GameUI ui; // ConsoleUI から GameUI に変更
 	private boolean enabled;
 	private Player currentPlayer;
@@ -51,15 +53,22 @@ public class DeveloperMode {
 		return enabled && debugVisible;
 	}
 
+	/** 開発者モード有効中かつ無制限モードONの場合のみ true */
+	public boolean isUnlimitedAbilities() {
+		return enabled && unlimitedAbilities;
+	}
+
 	public void toggle() {
 		enabled = !enabled;
 		debugVisible = enabled;
+		unlimitedAbilities = enabled;
 		// ログ出力は handleDevCommand 側で行うため、ここでは出力しない
 	}
 
 	public void enable() {
 		enabled = true;
 		debugVisible = true;
+		unlimitedAbilities = true;
 		if (ui != null)
 			ui.print("🔧 開発者モードを有効にしました");
 	}
@@ -107,6 +116,20 @@ public class DeveloperMode {
 					debugVisible = false;
 					if (ui != null)
 						ui.print("[DEV] DEBUG 表示 OFF");
+				}
+				return;
+			case "unlimited on":
+				if (enabled) {
+					unlimitedAbilities = true;
+					if (ui != null)
+						ui.print("[DEV] アビリティ無制限モード ON");
+				}
+				return;
+			case "unlimited off":
+				if (enabled) {
+					unlimitedAbilities = false;
+					if (ui != null)
+						ui.print("[DEV] アビリティ無制限モード OFF");
 				}
 				return;
 			case "helper on":

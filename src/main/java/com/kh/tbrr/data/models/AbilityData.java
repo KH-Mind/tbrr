@@ -42,6 +42,12 @@ public class AbilityData {
     public List<String> getTags() { return tags; }
     public Map<String, String> getRangeOverride() { return rangeOverride; }
     public int getApCost() { return apCost; }
+
+    /** プレイヤーが1戦闘で使用できる回数。null（省略）は1回、-1は無制限、1以上はその回数。
+     *  0や-2以下の不正値は BattleManager 側で1回扱い（警告ログ付き）にフォールバックする。
+     *  敵が使う場合は参照されない（敵は actionRules.maxUses で制御）。 */
+    private Integer usesPerBattle;
+    public Integer getUsesPerBattle() { return usesPerBattle; }
     public Check getCheck() { return check; }
     public List<String> getDescription() { return description; }
     public java.util.Map<String, com.kh.tbrr.data.models.CombatConditionModifiers> getCombatConditionModifiers() { return combatConditionModifiers; }

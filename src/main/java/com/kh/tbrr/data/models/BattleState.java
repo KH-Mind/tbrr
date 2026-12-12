@@ -16,6 +16,9 @@ public class BattleState {
     // --- 自身のターン後もスタンス(構え)を記憶するための変数 ---
     private String currentPlayerStance = "なし";
 
+    // --- プレイヤーのアビリティ使用回数（キー: アップグレード元のベースID。戦闘ごとに空から開始）---
+    private final java.util.Map<String, Integer> abilityUseCounts = new java.util.HashMap<>();
+
     public BattleState() {
         this.turnCount = 1;
         this.distance = 1; // 基本は1: 近距離スタート
@@ -78,6 +81,25 @@ public class BattleState {
 
     public void setCurrentPlayerStance(String stance) {
         this.currentPlayerStance = stance;
+    }
+
+    // --- アビリティ使用回数関連 ---
+    /** 指定した管理キー（ベースID）の今戦闘での使用回数を返す（未使用は0）。 */
+    public int getAbilityUseCount(String usageKey) {
+        return abilityUseCounts.getOrDefault(usageKey, 0);
+    }
+
+    /** 指定した管理キーの使用回数を1加算する。 */
+    public void recordAbilityUse(String usageKey) {
+        abilityUseCounts.merge(usageKey, 1, Integer::sum);
+    }
+
+    /**
+     * 使用済み記録をすべて消去する（Skin Graft型の全回復アビリティ用）。
+     * keepUsageKey に指定した管理キー（そのアビリティ自身）の記録だけは残す。
+     */
+    public void resetAbilityUsesExcept(String keepUsageKey) {
+        abilityUseCounts.keySet().removeIf(key -> !key.equals(keepUsageKey));
     }
 
     // --- 内部データクラス ---

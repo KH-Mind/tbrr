@@ -7,9 +7,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-import com.kh.tbrr.data.models.AbilityData;
-import com.kh.tbrr.data.CombatDataLoader;
 import com.kh.tbrr.manager.BattleManager;
+import com.kh.tbrr.manager.ConfigManager;
 import com.kh.tbrr.data.models.BattleState;
 import com.kh.tbrr.data.models.EnemyData;
 import com.kh.tbrr.data.models.Player;
@@ -23,6 +22,7 @@ import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.control.ListCell;
 import javafx.scene.control.Separator;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
@@ -97,6 +97,10 @@ public class JavaFXUI implements GameUI {
 	private ComboBox<String> actionComboBox;
 	private ComboBox<String> stanceComboBox;
 	private ComboBox<String> specialComboBox;
+	/** 今ターンの使用済みアビリティ表示名（specialComboBox のセル表示・選択ガード用） */
+	private Set<String> usedAbilityNames = new HashSet<>();
+	/** アビリティ一覧の再構築中は true（再構築に伴う onAction の誤発火で actionComboBox を壊さないため） */
+	private boolean suppressSpecialAction = false;
 	private Button executeTurnButton;
 	private CountDownLatch battleCommandLatch;
 	private AtomicReference<BattleCommand> battleCommandResult = new AtomicReference<>();
@@ -619,11 +623,33 @@ public class JavaFXUI implements GameUI {
 		specialComboBox.getItems().add("なし");
 		specialComboBox.setValue("なし");
 		specialComboBox.setOnAction(e -> {
+			if (suppressSpecialAction) {
+				return;
+			}
 			if (!"なし".equals(specialComboBox.getValue())) {
 				actionComboBox.setValue("攻撃");
 				actionComboBox.setDisable(true);
 			} else {
 				actionComboBox.setDisable(false);
+			}
+		});
+		// 使用済みアビリティは「［済］」付きのグレー表示にして選択不可にする
+		specialComboBox.setCellFactory(listView -> new ListCell<String>() {
+			@Override
+			protected void updateItem(String item, boolean empty) {
+				super.updateItem(item, empty);
+				// セルは再利用されるため、使用済みでない場合は disable・スタイルを必ず解除する
+				boolean used = !empty && item != null && usedAbilityNames.contains(item);
+				setText(empty || item == null ? null : (used ? "［済］" + item : item));
+				setDisable(used);
+				setStyle(used ? "-fx-text-fill: #888888;" : "");
+			}
+		});
+		// キーボード上下・ホイールで使用済み項目に合わせられた場合は、直前値（なければ「なし」）へ非同期で差し戻す
+		specialComboBox.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, newVal) -> {
+			if (!suppressSpecialAction && newVal != null && usedAbilityNames.contains(newVal)) {
+				String revertTo = (oldVal != null && !usedAbilityNames.contains(oldVal)) ? oldVal : "なし";
+				Platform.runLater(() -> specialComboBox.setValue(revertTo));
 			}
 		});
 
@@ -677,23 +703,7 @@ public class JavaFXUI implements GameUI {
 				battleCommandBox.setManaged(isBattle);
 
 				if (isBattle) {
-					// 技コンボボックスの中身をプレイヤーの所持アビリティから再生成する
-					specialComboBox.getItems().clear();
-					specialComboBox.getItems().add("なし");
-					if (currentPlayer != null && currentPlayer.getEffectiveAbilities() != null) {
-						// nullチェック追加
-						Set<String> addedNames = new HashSet<>();
-						for (String abilityId : currentPlayer.getEffectiveAbilities()) {
-							AbilityData data = CombatDataLoader.getAbility(abilityId);
-							if (data != null) {
-								data = BattleManager.resolveAbilityUpgradeStatic(data, currentPlayer);
-								if (data != null && addedNames.add(data.getName())) {
-									specialComboBox.getItems().add(data.getName());
-								}
-							}
-						}
-					}
-
+					// アビリティ一覧は BattleManager からターン開始ごとに updateBattleAbilityList で渡される
 					moveComboBox.setValue(BattleMove.STOP.getLabel());
 					actionComboBox.setValue("攻撃");
 					stanceComboBox.setValue("なし");
@@ -907,6 +917,8 @@ public class JavaFXUI implements GameUI {
 						lowerInput.equals("debug off") ||
 						lowerInput.equals("helper on") ||
 						lowerInput.equals("helper off") ||
+						lowerInput.equals("unlimited on") ||
+						lowerInput.equals("unlimited off") ||
 						lowerInput.startsWith("player.") ||
 						(developerMode != null && developerMode.isEnabled() &&
 							(lowerInput.startsWith("game.") || lowerInput.startsWith("enemy.")));
@@ -1722,6 +1734,70 @@ public class JavaFXUI implements GameUI {
 				stanceComboBox.setValue("なし");
 			}
 		});
+	}
+
+	/**
+	 * 戦闘コマンドのアビリティ選択欄をターン開始時の状態で作り直す。
+	 * ゲームスレッドから呼ばれるため、FXスレッドでの反映完了を待ってから戻る（同期実行）。
+	 */
+	@Override
+	public void updateBattleAbilityList(List<String> abilityNames, Set<String> usedNames) {
+		if (javafx.application.Platform.isFxApplicationThread()) {
+			applyBattleAbilityList(abilityNames, usedNames);
+			return;
+		}
+		java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+		Platform.runLater(() -> {
+			try {
+				applyBattleAbilityList(abilityNames, usedNames);
+			} finally {
+				latch.countDown();
+			}
+		});
+		try {
+			latch.await();
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
+	}
+
+	/** updateBattleAbilityList の実体（FXスレッド上で呼ぶこと） */
+	private void applyBattleAbilityList(List<String> abilityNames, Set<String> usedNames) {
+		if (specialComboBox == null) {
+			return;
+		}
+		usedAbilityNames = new HashSet<>(usedNames);
+
+		// 並び順：「なし」は常に先頭。設定が「一番下に送る」の場合は未使用→使用済みの順（いずれも所持順）
+		List<String> ordered = new java.util.ArrayList<>();
+		ordered.add("なし");
+		if (ConfigManager.getInstance().getConfigData().isSortUsedAbilitiesToBottom()) {
+			for (String name : abilityNames) {
+				if (!usedAbilityNames.contains(name)) {
+					ordered.add(name);
+				}
+			}
+			for (String name : abilityNames) {
+				if (usedAbilityNames.contains(name)) {
+					ordered.add(name);
+				}
+			}
+		} else {
+			ordered.addAll(abilityNames);
+		}
+
+		// 再構築中の onAction / 選択ガードの誤発火を抑止し、リストは新しいインスタンスで差し替えてセルを完全に描き直す
+		suppressSpecialAction = true;
+		try {
+			specialComboBox.setItems(javafx.collections.FXCollections.observableArrayList(ordered));
+			specialComboBox.setValue("なし");
+		} finally {
+			suppressSpecialAction = false;
+		}
+		// 「なし」選択状態に合わせてアクション欄のロック残りを確実に解除する
+		if (actionComboBox != null) {
+			actionComboBox.setDisable(false);
+		}
 	}
 
 	@Override

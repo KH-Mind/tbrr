@@ -33,10 +33,17 @@ public class BattleManager {
 
     private DataManager dataManager;
     private Random random;
+    /** 開発者モード（アビリティ無制限モードの判定用。null可） */
+    private final com.kh.tbrr.system.DeveloperMode developerMode;
 
-    public BattleManager(GameUI ui, Player player, DataManager dataManager) {
+    /** usesPerBattle の不正値を警告済みのアビリティID（毎ターンの重複出力防止。1アビリティにつき初回のみ） */
+    private static final java.util.Set<String> warnedInvalidUsesAbilityIds = new java.util.HashSet<>();
+
+    public BattleManager(GameUI ui, Player player, com.kh.tbrr.system.DeveloperMode developerMode,
+            DataManager dataManager) {
         this.ui = ui;
         this.player = player;
+        this.developerMode = developerMode;
         this.dataManager = dataManager;
         this.random = new Random();
     }
@@ -203,6 +210,9 @@ public class BattleManager {
                         pChance, eChance);
                 // ターン间切りログ
                 jfxUi.appendBattleLog("\u2500── ターン " + state.getTurnCount() + " ───");
+
+                // アビリティ選択欄をこのターンの使用済み状態で作り直す（毎ターン「なし」にリセット）
+                notifyAbilityListToUi();
 
                 // 逃走可否をUIへ通知
                 // 距離3以上かつcanFlee=trueなら「逃げる」を表示する
@@ -450,11 +460,25 @@ public class BattleManager {
                 && ability.getForceDistanceTo() != null;
     }
 
+    /** このターンに使用するアビリティの解決結果（実行する解決後ID と 使用回数の管理キー）。 */
+    private static class ResolvedAbility {
+        /** 実際に実行するアビリティID（アップグレード解決後） */
+        final String abilityId;
+        /** 使用回数の管理キー（アップグレード元のベースID。ベースIDを持たない置き換えは解決後IDそのまま） */
+        final String usageKey;
+
+        ResolvedAbility(String abilityId, String usageKey) {
+            this.abilityId = abilityId;
+            this.usageKey = usageKey;
+        }
+    }
+
     /**
-     * コマンド（技名・スタンスの上書き）から、このターン使用するアビリティIDを副作用なしで解決する。
+     * コマンド（技名・スタンスの上書き）から、このターン使用するアビリティを副作用なしで解決する。
      */
-    private String resolvePlayerAbilityId(BattleCommand cmd, StanceData stanceData) {
+    private ResolvedAbility resolvePlayerAbility(BattleCommand cmd, StanceData stanceData) {
         String abilityId = "basic_attack";
+        String usageKey = abilityId;
         if (cmd.getSpecial() != null && !cmd.getSpecial().equals("なし")) {
             if (player.getEffectiveAbilities() != null) {
                 for (String id : player.getEffectiveAbilities()) {
@@ -463,6 +487,7 @@ public class BattleManager {
                     data = resolveAbilityUpgradeStatic(data, player);
                     if (data != null && data.getName().equals(cmd.getSpecial())) {
                         abilityId = data.getId();
+                        usageKey = id; // 所持リスト上のID＝アップグレード元のベースID
                         break;
                     }
                 }
@@ -471,8 +496,73 @@ public class BattleManager {
         if (stanceData != null && stanceData.getOverrideAbilityId() != null
                 && !stanceData.getOverrideAbilityId().isEmpty()) {
             abilityId = stanceData.getOverrideAbilityId();
+            usageKey = abilityId;
         }
-        return abilityId;
+        return new ResolvedAbility(abilityId, usageKey);
+    }
+
+    // ========== アビリティの1戦闘あたりの使用回数制限（プレイヤー専用） ==========
+
+    /** 無制限モード（開発者モード有効かつ unlimited ON）かどうか。 */
+    private boolean isUnlimitedAbilitiesMode() {
+        return developerMode != null && developerMode.isUnlimitedAbilities();
+    }
+
+    /**
+     * 解決後アビリティの1戦闘あたりの使用上限を返す（-1 = 無制限）。
+     * 省略（null）は1回。0や-2以下の不正値は安全側の1回として扱い、初回のみ警告ログを出す。
+     */
+    private static int resolveUsesLimit(AbilityData ability) {
+        Integer uses = ability.getUsesPerBattle();
+        if (uses == null) {
+            return 1;
+        }
+        if (uses == -1 || uses >= 1) {
+            return uses;
+        }
+        if (warnedInvalidUsesAbilityIds.add(ability.getId())) {
+            System.err.println("[WARNING] アビリティ '" + ability.getId() + "' の usesPerBattle が不正値です（"
+                    + uses + "）。1回制限として扱います。");
+        }
+        return 1;
+    }
+
+    /** このアビリティが今戦闘で使用上限に達しているか（無制限モード中・無制限アビリティは常に false）。 */
+    private boolean isAbilityUsedUp(String usageKey, AbilityData ability) {
+        if (isUnlimitedAbilitiesMode()) {
+            return false;
+        }
+        int limit = resolveUsesLimit(ability);
+        return limit != -1 && state.getAbilityUseCount(usageKey) >= limit;
+    }
+
+    /** 使用回数を1消費する（無制限モード中・無制限アビリティは記録しない）。 */
+    private void consumeAbilityUse(String usageKey, AbilityData ability) {
+        if (!isUnlimitedAbilitiesMode() && resolveUsesLimit(ability) != -1) {
+            state.recordAbilityUse(usageKey);
+        }
+    }
+
+    /**
+     * 戦闘コマンドのアビリティ選択欄へ、所持順・名前重複排除済みの一覧と使用済み名を通知する。
+     * 使用済みの判定は {@link #isAbilityUsedUp} に一元化している。
+     */
+    private void notifyAbilityListToUi() {
+        java.util.Set<String> names = new java.util.LinkedHashSet<>();
+        java.util.Set<String> usedNames = new java.util.HashSet<>();
+        if (player.getEffectiveAbilities() != null) {
+            for (String id : player.getEffectiveAbilities()) {
+                AbilityData data = resolveAbilityUpgradeStatic(CombatDataLoader.getAbility(id), player);
+                if (data == null) {
+                    continue;
+                }
+                // 同名は先頭の所持IDを採用（resolvePlayerAbility の名前一致と同じ規則）
+                if (names.add(data.getName()) && isAbilityUsedUp(id, data)) {
+                    usedNames.add(data.getName());
+                }
+            }
+        }
+        ui.updateBattleAbilityList(new java.util.ArrayList<>(names), usedNames);
     }
 
     /**
@@ -498,7 +588,8 @@ public class BattleManager {
         // --- 行動宣言ログ出力（副作用なしのアビリティ解決 → 実移動方向算出 → 宣言ログ出力）---
         String stanceName = cmd.getStance();
         StanceData stanceData = CombatDataLoader.getStanceByName(stanceName);
-        String abilityId = resolvePlayerAbilityId(cmd, stanceData);
+        ResolvedAbility resolved = resolvePlayerAbility(cmd, stanceData);
+        String abilityId = resolved.abilityId;
         AbilityData ability = CombatDataLoader.getAbility(abilityId);
 
         BattleMove battleMove = BattleMove.fromLabel(cmd.getMove());
@@ -626,6 +717,14 @@ public class BattleManager {
         }
 
         if (isExecutingActionAbility(cmd)) {
+            String pName = player.getName() != null ? player.getName() : "プレイヤー";
+
+            // --- 使用済み二重防御（UI実装に依存しない。上限到達済みなら不発で終了）---
+            if (isAbilityUsedUp(resolved.usageKey, ability)) {
+                ui.print("　［" + ability.getName() + "］はこの戦闘ではもう使用できない！");
+                return false;
+            }
+
             // --- action_hindrance チェック（プレイヤー）---
             int actHindrance = getMaxConditionIntensity(state.getPlayerConditions(), "action_hindrance");
             if (actHindrance > 0) {
@@ -640,6 +739,31 @@ public class BattleManager {
             if (disabledCondName != null) {
                 String playerName = player.getName() != null ? player.getName() : "プレイヤー";
                 ui.print("　［" + disabledCondName + "］" + playerName + "は［" + ability.getName() + "］を発動できなかった！");
+                return false;
+            }
+
+            // --- 射程判定（AP消費・使用回数消費より前に行い、射程外なら何も消費せず中断する）---
+            String rangeResult = resolveRangeResult(baseRules, ability, weapon, stanceData, state.getDistance());
+
+            // 武器自動持ち替え（アビリティで明示的に許可されている場合のみ）。切り替えログはAP消費通過後に出す
+            boolean autoSwitched = false;
+            if ("MISS".equals(rangeResult) && Boolean.TRUE.equals(ability.getTriggerAutoWeaponSwitch())) {
+                Item switchedWeapon = resolveAutoWeaponSwitch(weapon);
+                if (switchedWeapon != null) {
+                    // 予備武器で射程を再判定
+                    String switchedRange = resolveRangeResult(baseRules, ability, switchedWeapon, stanceData,
+                            state.getDistance());
+                    if (!"MISS".equals(switchedRange)) {
+                        weapon = switchedWeapon;
+                        rangeResult = switchedRange;
+                        autoSwitched = true;
+                    }
+                }
+            }
+
+            if ("MISS".equals(rangeResult)) {
+                ui.print("　" + enemy.getName() + "との間合いが合わず狙えない！");
+                ui.print("　" + pName + "は行動を中断した。");
                 return false;
             }
 
@@ -665,32 +789,15 @@ public class BattleManager {
                 }
             }
 
-            // 距離による結果（HIT/MISS/BONUS）の判定
-            String rangeResult = resolveRangeResult(baseRules, ability, weapon, stanceData, state.getDistance());
+            // --- 使用回数の消費確定（命中の外れ・耐性による無効なども消費する）---
+            consumeAbilityUse(resolved.usageKey, ability);
 
-            if ("MISS".equals(rangeResult)) {
-                // 武器自動持ち替え（アビリティで明示的に許可されている場合のみ）
-                boolean canAutoSwitch = Boolean.TRUE.equals(ability.getTriggerAutoWeaponSwitch());
-                Item switchedWeapon = canAutoSwitch ? resolveAutoWeaponSwitch(weapon) : null;
-                if (switchedWeapon != null) {
-                    // 予備武器で射程を再判定
-                    String switchedRange = resolveRangeResult(baseRules, ability, switchedWeapon, stanceData,
-                            state.getDistance());
-                    if (!"MISS".equals(switchedRange)) {
-                        ui.print("　【武器の自動切り替え】［" + switchedWeapon.getName() + "］で攻撃を解決する。");
-                        weapon = switchedWeapon;
-                        rangeResult = switchedRange;
-                    }
-                }
-            }
-
-            if ("MISS".equals(rangeResult)) {
-                ui.print("　→ ミス！距離が適していない！");
-                return false;
+            // 自動持ち替えが発生した場合は、AP消費を通過したここでログを出す
+            if (autoSwitched) {
+                ui.print("　【武器の自動切り替え】［" + weapon.getName() + "］で攻撃を解決する。");
             }
 
             // 攻撃実行宣言ログ
-            String pName = player.getName() != null ? player.getName() : "プレイヤー";
             if ("self".equals(ability.getRangeType())) {
                 ui.print("＞" + pName + "の［" + ability.getName() + "］！");
             } else {

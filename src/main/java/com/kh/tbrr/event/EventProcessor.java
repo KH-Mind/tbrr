@@ -1433,7 +1433,7 @@ public class EventProcessor {
 			// ★ 戦闘開始: 中断セーブを禁止する
 			ui.setSuspendSaveEnabled(false);
 			try {
-				com.kh.tbrr.manager.BattleManager battleManager = new com.kh.tbrr.manager.BattleManager(ui, player,
+				com.kh.tbrr.manager.BattleManager battleManager = new com.kh.tbrr.manager.BattleManager(ui, player, developerMode,
 						dataManager);
 				com.kh.tbrr.manager.BattleManager.BattleResult battleResult = battleManager
 						.startBattle(result.getBattle(), gameState);

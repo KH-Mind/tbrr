@@ -195,6 +195,17 @@ public interface GameUI {
 	}
 
 	/**
+	 * 戦闘コマンドのアビリティ選択欄を、ターン開始時の状態で作り直す。
+	 * 選択は毎回「なし」に戻り、使用済みのアビリティは選択できない表示になる。
+	 *
+	 * @param abilityNames 所持順・名前重複排除済みのアビリティ表示名（「なし」は含まない）
+	 * @param usedNames    使用済み（このターン選択不可）のアビリティ表示名。無制限モード中は空
+	 */
+	default void updateBattleAbilityList(List<String> abilityNames, java.util.Set<String> usedNames) {
+		// デフォルト実装は何もしない
+	}
+
+	/**
 	 * 引継ぎ選択画面を表示する。
 	 * FatedOneが死亡したとき、この周回で得たアビリティ・特徴から1つを選ばせる。
 	 * コンソールUIではスキップ（引継ぎなしでゲームオーバー）。

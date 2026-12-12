@@ -12,7 +12,9 @@ import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonType;
+import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Slider;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
@@ -56,9 +58,10 @@ public class ConfigDialog {
 
         Tab generalTab = createGeneralTab();
         Tab soundTab = createSoundTab();
+        Tab advancedTab = createAdvancedTab();
         Tab helpTab = createHelpTab();
 
-        tabPane.getTabs().addAll(generalTab, soundTab, helpTab);
+        tabPane.getTabs().addAll(generalTab, soundTab, advancedTab, helpTab);
 
         VBox root = new VBox(10);
         root.setPadding(new Insets(10));
@@ -182,6 +185,46 @@ public class ConfigDialog {
         content.getChildren().addAll(titleLabel, bgmBox, seBox);
 
         tab.setContent(content);
+        return tab;
+    }
+
+    /**
+     * 詳細設定タブ。今後細かい設定項目を縦に増やせるよう、内容は ScrollPane に載せる。
+     */
+    private Tab createAdvancedTab() {
+        Tab tab = new Tab("詳細設定");
+
+        VBox content = new VBox(20);
+        content.setPadding(new Insets(20));
+        content.setStyle("-fx-background-color: #3a3a3a;");
+
+        Label titleLabel = new Label("詳細設定");
+        titleLabel
+                .setStyle("-fx-text-fill: white; -fx-font-weight: bold; -fx-font-size: 18px; -fx-font-family: Arial;");
+
+        // 使用済みアビリティの表示位置（戦闘中に変更した場合は次のターン開始時から反映）
+        VBox sortBox = new VBox(5);
+        Label sortLabel = new Label("使用済みアビリティの表示位置");
+        sortLabel.setStyle("-fx-text-fill: white;");
+
+        final String optionBottom = "一番下に送る";
+        final String optionInPlace = "元の位置のまま";
+        ComboBox<String> sortComboBox = new ComboBox<>();
+        sortComboBox.getItems().addAll(optionBottom, optionInPlace);
+        sortComboBox.setValue(ConfigManager.getInstance().getConfigData().isSortUsedAbilitiesToBottom()
+                ? optionBottom
+                : optionInPlace);
+        sortComboBox.valueProperty().addListener((obs, oldVal, newVal) -> ConfigManager.getInstance().getConfigData()
+                .setSortUsedAbilitiesToBottom(optionBottom.equals(newVal)));
+
+        sortBox.getChildren().addAll(sortLabel, sortComboBox);
+        content.getChildren().addAll(titleLabel, sortBox);
+
+        ScrollPane scrollPane = new ScrollPane(content);
+        scrollPane.setFitToWidth(true);
+        scrollPane.setStyle("-fx-background: #3a3a3a; -fx-background-color: #3a3a3a;");
+
+        tab.setContent(scrollPane);
         return tab;
     }
 
