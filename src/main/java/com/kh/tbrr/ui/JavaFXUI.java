@@ -1737,19 +1737,18 @@ public class JavaFXUI implements GameUI {
 	}
 
 	/**
-	 * 戦闘コマンドのアビリティ選択欄をターン開始時の状態で作り直す。
-	 * ゲームスレッドから呼ばれるため、FXスレッドでの反映完了を待ってから戻る（同期実行）。
+	 * ゲームスレッド等からUIを更新する際、FXスレッド上で処理を実行し完了を待ってから戻る（同期実行）。
+	 * すでにFXスレッド上にいる場合はそのまま直接実行する。
 	 */
-	@Override
-	public void updateBattleAbilityList(List<String> abilityNames, Set<String> usedNames) {
-		if (javafx.application.Platform.isFxApplicationThread()) {
-			applyBattleAbilityList(abilityNames, usedNames);
+	private void runOnFxThreadAndWait(Runnable action) {
+		if (Platform.isFxApplicationThread()) {
+			action.run();
 			return;
 		}
-		java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+		CountDownLatch latch = new CountDownLatch(1);
 		Platform.runLater(() -> {
 			try {
-				applyBattleAbilityList(abilityNames, usedNames);
+				action.run();
 			} finally {
 				latch.countDown();
 			}
@@ -1759,6 +1758,15 @@ public class JavaFXUI implements GameUI {
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 		}
+	}
+
+	/**
+	 * 戦闘コマンドのアビリティ選択欄をターン開始時の状態で作り直す。
+	 * ゲームスレッドから呼ばれるため、FXスレッドでの反映完了を待ってから戻る（同期実行）。
+	 */
+	@Override
+	public void updateBattleAbilityList(List<String> abilityNames, Set<String> usedNames) {
+		runOnFxThreadAndWait(() -> applyBattleAbilityList(abilityNames, usedNames));
 	}
 
 	/** updateBattleAbilityList の実体（FXスレッド上で呼ぶこと） */
@@ -1803,24 +1811,7 @@ public class JavaFXUI implements GameUI {
 	@Override
 	public void updateFleeAvailability(boolean canFlee) {
 		// ゲームスレッドから呼ばれるため、FXスレッドの完了を待ってから戻る（同期実行）
-		if (javafx.application.Platform.isFxApplicationThread()) {
-			// すでにFXスレッド上なら直接実行
-			applyFleeAvailability(canFlee);
-		} else {
-			java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
-			Platform.runLater(() -> {
-				try {
-					applyFleeAvailability(canFlee);
-				} finally {
-					latch.countDown();
-				}
-			});
-			try {
-				latch.await();
-			} catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
-			}
-		}
+		runOnFxThreadAndWait(() -> applyFleeAvailability(canFlee));
 	}
 
 	/** updateFleeAvailability の実体（FXスレッド上で呼ぶこと） */
