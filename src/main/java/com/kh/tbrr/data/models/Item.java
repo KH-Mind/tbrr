@@ -29,6 +29,7 @@ public class Item {
 	private String weaponScalingStat; // 通常攻撃時のダメージ計算ステータス（任意）
 	private Double weaponStatScaling; // 通常攻撃時のダメージ倍率（任意）
 	private java.util.Map<String, CombatConditionModifiers> combatConditionModifiers; // 相手のCombatConditionに対する特効補正
+	private List<ConditionApplication> applyCombatConditions; // 武器の攻撃命中時に付与する戦闘状態（任意）
 
 	// コンストラクタ
 	public Item() {
@@ -212,5 +213,13 @@ public class Item {
 
 	public void setWeaponStatScaling(Double weaponStatScaling) {
 		this.weaponStatScaling = weaponStatScaling;
+	}
+
+	public List<ConditionApplication> getApplyCombatConditions() {
+		return applyCombatConditions;
+	}
+
+	public void setApplyCombatConditions(List<ConditionApplication> applyCombatConditions) {
+		this.applyCombatConditions = applyCombatConditions;
 	}
 }

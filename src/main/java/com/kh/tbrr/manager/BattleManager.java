@@ -934,8 +934,8 @@ public class BattleManager {
                     }
                 }
 
-                // 状態異常付与パイプライン
-                applyAbilityConditionsToEnemy(enemy, ability, dmgResult);
+                // 状態異常付与パイプライン（アビリティ＋使用武器）
+                applyAbilityConditionsToEnemy(enemy, ability, dmgResult, weapon, false);
 
             } else {
                 ui.print("　→ 攻撃はかわされた！");
@@ -1079,8 +1079,8 @@ public class BattleManager {
             DamageResult dmgResult = applyAttackDamageToEnemy(
                     enemy, offDamage, offTags, isCritical, critMult, "", penaltyMsg);
 
-            // 状態異常付与パイプライン（強撃等の付与チャンスをオフハンドでも実行）
-            applyAbilityConditionsToEnemy(enemy, ability, dmgResult);
+            // 状態異常付与パイプライン（強撃等の付与チャンス・オフハンド武器の付与効果をオフハンドでも実行）
+            applyAbilityConditionsToEnemy(enemy, ability, dmgResult, offHandWeapon, true);
         } else {
             ui.print("　→ オフハンド攻撃は外れた！");
         }
@@ -1734,8 +1734,8 @@ public class BattleManager {
             DamageResult dmgResult = applyAttackDamageToEnemy(
                     enemy, totalDamage, tagsForMastery, isCritical, critMult, "", "");
 
-            // 状態異常付与パイプライン
-            applyAbilityConditionsToEnemy(enemy, ability, dmgResult);
+            // 状態異常付与パイプライン（アビリティ＋主武器）
+            applyAbilityConditionsToEnemy(enemy, ability, dmgResult, weapon, false);
 
             processOffHandAttack(enemy, ability, baseRules);
         } else {
@@ -2429,19 +2429,47 @@ public class BattleManager {
     }
 
     /**
-     * プレイヤー側の攻撃（アビリティ）によるCombatCondition付与。
+     * 攻撃命中時に武器側の CombatCondition 付与（applyCombatConditions）を発動するかを判定する。
+     * <p>
+     * 発動範囲（通常攻撃のみ・オフハンド除外など）を後から調整しやすいよう、本メソッドに判定を集約する。
+     * </p>
+     */
+    private boolean shouldApplyWeaponConditions(AbilityData ability, Item weapon, boolean isOffHand) {
+        if (weapon == null || weapon.getApplyCombatConditions() == null || weapon.getApplyCombatConditions().isEmpty()) {
+            return false;
+        }
+        if (isOffHand) {
+            return true; // オフハンド追撃（将来無効にする場合はここを false に変更）
+        }
+        // 主攻撃・機会攻撃：武器継承アビリティで発動（将来通常攻撃のみにする場合は "basic_attack".equals(ability.getId()) へ変更）
+        return ability != null && Boolean.TRUE.equals(ability.getInheritWeapon());
+    }
+
+    /**
+     * プレイヤー側の攻撃（アビリティおよび使用武器）によるCombatCondition付与。
      * 実処理は共通メソッド {@link #applyCombatConditions} に委譲する（SP防壁判定もそちらで行う）。
      */
-    private void applyAbilityConditionsToEnemy(EnemyData enemy, AbilityData ability, DamageResult dmgResult) {
-        if (ability == null || ability.getApplyCombatConditions() == null || dmgResult == null) {
+    private void applyAbilityConditionsToEnemy(
+            EnemyData enemy, AbilityData ability, DamageResult dmgResult, Item weapon, boolean isOffHand) {
+        if (dmgResult == null) {
             return;
         }
-        applyCombatConditions(
-                state.getEnemyConditions(),
-                enemy.getName(),
-                ability.getApplyCombatConditions(),
-                dmgResult,
-                enemy.getCurrentSp());
+        if (ability != null && ability.getApplyCombatConditions() != null) {
+            applyCombatConditions(
+                    state.getEnemyConditions(),
+                    enemy.getName(),
+                    ability.getApplyCombatConditions(),
+                    dmgResult,
+                    enemy.getCurrentSp());
+        }
+        if (shouldApplyWeaponConditions(ability, weapon, isOffHand)) {
+            applyCombatConditions(
+                    state.getEnemyConditions(),
+                    enemy.getName(),
+                    weapon.getApplyCombatConditions(),
+                    dmgResult,
+                    enemy.getCurrentSp());
+        }
     }
 
     /**
